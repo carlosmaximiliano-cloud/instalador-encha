@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { enchaTracker } from "./encha-tracker";
 import {
   BASES_SEGREDOS_PINFY,
+  PINFY_ALIASES_REDE,
   PINFY_HEALTHZ_URL,
   PINFY_IMAGEM_REPO,
   PINFY_REGISTRY_NOME,
@@ -72,7 +73,17 @@ describe("encha-tracker com o plugin Pinfy — render", () => {
     expect(b).not.toMatch(/^ {4}ports:/m);
     expect(b).not.toMatch(/docker\.sock/);
     expect(b).not.toMatch(/rede_traefik/);
-    expect(b).toMatch(/networks:\n {6}- encha_tracker_net\n {4}environment:/);
+    expect(b).toMatch(/networks:\n {6}encha_tracker_net:\n {8}aliases:\n {10}- pinfy-app\n {4}environment:/);
+  });
+
+  it("pinfy-app resolve pela rede interna: alias exato em encha_tracker_net, nenhuma outra rede", () => {
+    // `hostname:` não cria nome no DNS da overlay; o que resolve http://pinfy-app:3000 é o alias de rede.
+    const b = bloco(ligado(), "pinfy");
+    const redes = b.match(/^ {4}networks:\n((?: {6}.*\n?)+)/m)![1];
+    expect(redes).toBe("      encha_tracker_net:\n        aliases:\n          - pinfy-app\n");
+    expect(b).toContain("hostname: pinfy-app");
+    expect(PINFY_HEALTHZ_URL).toBe("http://pinfy-app:3000/api/health");
+    expect(PINFY_ALIASES_REDE).toEqual(["pinfy-app", "pinfy"]);
   });
 
   it("pinfy: hostname fixo, tag fixada, stop-first, any sem max_attempts", () => {

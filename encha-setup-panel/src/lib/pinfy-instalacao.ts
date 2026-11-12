@@ -33,6 +33,7 @@ import {
   createDockerSecret,
   createService,
   getServiceExact,
+  getSwarmNetworkByName,
   listDockerSecrets,
   listRegistries,
   createRegistry,
@@ -57,7 +58,9 @@ import {
   BASE_PINFY_MASTER_KEY,
   BASE_PINFY_PANEL_PASSWORD,
   BASE_PINFY_SESSION_KEY,
+  PINFY_ALIASES_REDE,
   PINFY_HOSTNAME,
+  PINFY_REDE_INTERNA,
   PINFY_REGISTRY_NOME,
   PINFY_REGISTRY_URL,
   PINFY_SERVICO_SWARM,
@@ -79,10 +82,10 @@ export const STACK_TRACKER_SWARM = "encha_tracker";
 export const SERVICO_APP_TRACKER = "encha_tracker_app";
 export const SERVICO_UPDATER_TRACKER = "encha_tracker_updater";
 const CONSOLE_BASE_URL = "https://console.enchat.pro";
-const REDE_INTERNA = "encha_tracker_encha_tracker_net";
 
 export type MotivoRecusa =
   | "app_antigo" // tag do app ilegível ou menor que a mínima
+  | "rede_interna_ausente" // a rede interna do Tracker não existe, não está no app vivo ou não deu para verificar
   | "machine_id_legado" // há stack_secrets da chave sem machine id
   | "sem_chave" // nenhuma chave guardada nem pareamento confirmado
   | "licenca_invalida" // pinfy/check respondeu valida:false (detalhe = reason)
@@ -134,12 +137,25 @@ export type PinfyDeps = {
     credencial: (chave: string, fingerprint: string) => Promise<{ username: string; token: string }>;
   };
   portainer: {
+    /**
+     * ID da rede interna `encha_tracker_encha_tracker_net` SE ela existe E está em `TaskTemplate.Networks` do app vivo
+     * (o mesmo ID vira o `Target` do serviço pinfy). null = ausente, fora do app ou não verificável.
+     */
+    redeInterna: () => Promise<string | null>;
     sinaisDeDado: () => Promise<SinaisDeDado>;
     garantirRegistro: (cred: { username: string; token: string }) => Promise<number>;
     pull: (imagem: string, registryId: number) => Promise<void>;
     criarSegredos: (specs: DockerSecretSpec[]) => Promise<void>;
     removerSegredos: (nomes: string[]) => Promise<void>;
-    criarServico: (a: { imagem: string; registryId: number; machineId: string; segredos: DockerSecretSpec[] }) => Promise<void>;
+    criarServico: (a: {
+      imagem: string;
+      registryId: number;
+      machineId: string;
+      segredos: DockerSecretSpec[];
+      /** ID da rede interna (de `redeInterna`) e os aliases que o DNS do Swarm resolve para o serviço. */
+      redeId: string;
+      aliases: readonly string[];
+    }) => Promise<void>;
     removerServico: () => Promise<void>;
     /** Envs `TRACKER_PINFY_*_FILE` e os dois segredos montados no serviço `app` vivo. */
     ligarApp: (segredos: DockerSecretSpec[]) => Promise<void>;
@@ -176,6 +192,15 @@ export async function instalarPinfy(deps: PinfyDeps): Promise<ResultadoInstalaca
     imagemApp = null;
   }
   if (!appEntendePinfy(imagemApp)) return recusa("app_antigo");
+
+  // 1b. a rede interna do Tracker existe e está no app vivo — antes de qualquer escrita (o serviço só fala por ela).
+  let redeId: string | null = null;
+  try {
+    redeId = await deps.portainer.redeInterna();
+  } catch {
+    redeId = null;
+  }
+  if (!redeId) return recusa("rede_interna_ausente");
 
   // 2. machine id: cunhado UMA vez e reutilizado para sempre (a única escrita antes da licença).
   const maquina = deps.maquina.obterOuCriar(PINFY_STACK_CHAVE, PINFY_HOSTNAME);
@@ -285,7 +310,7 @@ export async function instalarPinfy(deps: PinfyDeps): Promise<ResultadoInstalaca
 
   // 10. o serviço pinfy, com o registro próprio. Falha desfaz o que os passos criaram; o guardado fica.
   try {
-    await deps.portainer.criarServico({ imagem, registryId, machineId: maquina.machineId, segredos: specs });
+    await deps.portainer.criarServico({ imagem, registryId, machineId: maquina.machineId, segredos: specs, redeId, aliases: PINFY_ALIASES_REDE });
   } catch {
     await deps.portainer.removerServico().catch(() => {});
     await desfazerArquivo();
@@ -480,6 +505,15 @@ export function criarDepsReais(ctx: { token: string; endpointId: number; user: s
         exchangeLicenseForGhcrCredentials(`${CONSOLE_BASE_URL}/api/v1/pinfy/registry-auth`, chave, fingerprint),
     },
     portainer: {
+      redeInterna: async () => {
+        const [rede, app] = await Promise.all([
+          getSwarmNetworkByName(token, endpointId, PINFY_REDE_INTERNA),
+          getServiceExact(token, endpointId, SERVICO_APP_TRACKER),
+        ]);
+        if (!rede || !app) return null;
+        const doApp = app.Spec.TaskTemplate?.Networks ?? [];
+        return doApp.some((n) => n.Target === rede.Id) ? rede.Id : null;
+      },
       sinaisDeDado: async () => {
         const seguro = async <T>(f: () => Promise<T>, ler: (v: T) => boolean): Promise<SinalDado> => {
           try {
@@ -532,7 +566,7 @@ export function criarDepsReais(ctx: { token: string; endpointId: number; user: s
       removerSegredos: async (nomes) => {
         for (const v of ids.values()) if (nomes.includes(v.nome)) await removeDockerSecret(token, endpointId, v.id);
       },
-      criarServico: async ({ imagem, registryId, machineId }) => {
+      criarServico: async ({ imagem, registryId, machineId, redeId, aliases }) => {
         const montados = [
           BASE_PINFY_DATABASE_URL,
           BASE_PINFY_MASTER_KEY,
@@ -566,8 +600,9 @@ export function criarDepsReais(ctx: { token: string; endpointId: number; user: s
               ],
               Secrets: montados,
             },
-            // Só a rede interna; o alias faz o DNS do Swarm resolver o hostname fixo (http://pinfy-app:3000).
-            Networks: [{ Target: REDE_INTERNA, Aliases: [PINFY_HOSTNAME, "pinfy"] }],
+            // Só a rede interna, pelo ID conferido contra o app vivo; os aliases fazem o DNS do Swarm resolver
+            // o hostname fixo (http://pinfy-app:3000), igual ao render do arquivo da stack.
+            Networks: [{ Target: redeId, Aliases: [...aliases] }],
             RestartPolicy: { Condition: "any", Delay: 5_000_000_000 },
             Placement: { Constraints: ["node.role == manager"] },
           },

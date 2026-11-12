@@ -19,6 +19,12 @@ export const PINFY_REGISTRY_URL = "ghcr.io/c4rl31r4";
 /** Chave de stack do Pinfy em `stack_machine_ids` e `stack_secrets`. */
 export const PINFY_STACK_CHAVE = "encha-tracker-pinfy";
 export const PINFY_PORTA = "3000";
+/** Nome curto do serviço no DNS da rede (o `stack deploy` o acrescenta sozinho ao alias `pinfy-app`). */
+export const PINFY_ALIAS_CURTO = "pinfy";
+/** Aliases do serviço criado por API: o mesmo que o `stack deploy` entrega ao render (`pinfy-app`) mais o nome curto. */
+export const PINFY_ALIASES_REDE = [PINFY_HOSTNAME, PINFY_ALIAS_CURTO] as const;
+/** A rede interna da stack `encha_tracker` como o Swarm a nomeia (prefixo da stack + nome no compose). */
+export const PINFY_REDE_INTERNA = "encha_tracker_encha_tracker_net";
 export const PINFY_HEALTHZ_URL = `http://${PINFY_HOSTNAME}:${PINFY_PORTA}/api/health`;
 const CONSOLE_BASE_URL = "https://console.enchat.pro";
 
@@ -101,7 +107,9 @@ export function servicoPinfy(p: PinfyContext | undefined): string {
     image: ${san(p.imageRepo)}:${san(p.imageTag)}
     hostname: ${PINFY_HOSTNAME}
     networks:
-      - encha_tracker_net
+      encha_tracker_net:
+        aliases:
+          - ${PINFY_HOSTNAME}
     environment:
       PORT: "${PINFY_PORTA}"
       PINFY_MACHINE_ID: "${san(p.machineId)}"

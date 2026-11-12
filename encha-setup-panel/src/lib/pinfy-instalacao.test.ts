@@ -27,6 +27,8 @@ type Mundo = {
   app: { ligado: boolean };
   updater: { ligado: boolean };
   segredosDocker: string[];
+  /** Argumentos do criarServico (a rede e os aliases). */
+  servicoArgs: { redeId: string; aliases: readonly string[] } | null;
 };
 
 const VALUES = { dominio_tracker: "tracker.exemplo.com", email_ativacao: "c@exemplo.com", senha_admin: "SenhaForte#123" };
@@ -54,9 +56,9 @@ const CHAVE = "CHAVE-PINFY-DE-TESTE";
 const APP_NOVO = `ghcr.io/cheiodecoisa/encha-tracker:${PINFY_VERSAO_MINIMA_APP}`;
 const SEM_SINAIS: SinaisDeDado = { servico: false, segredo: false, arquivo: false, envs: false };
 
-function montar(over: Partial<{ app: string | null; valida: boolean; reason: string; release: "ok" | "nula" | "erro"; checkErro: boolean; arquivoIlegivel: boolean; arquivoErro: boolean; integracaoErro: boolean; legacy: boolean; sinais: SinaisDeDado; pullErro: boolean; segredosErro: boolean; servicoErro: boolean; chaveDoPareamento: string | null }> = {}, mundo?: Mundo) {
-  const m: Mundo = mundo ?? { chamadas: [], maquinaGravada: null, guardado: null, segredosCriados: [], servicoCriado: false, registroUsado: null, pulls: [], sementes: 0, arquivo: renderDesligado(), app: { ligado: false }, updater: { ligado: false }, segredosDocker: [] };
-  const o = { app: APP_NOVO, valida: true, reason: "ok", release: "ok", checkErro: false, arquivoIlegivel: false, arquivoErro: false, integracaoErro: false, legacy: false, sinais: SEM_SINAIS, pullErro: false, segredosErro: false, servicoErro: false, chaveDoPareamento: CHAVE, ...over } as const;
+function montar(over: Partial<{ app: string | null; valida: boolean; reason: string; release: "ok" | "nula" | "erro"; checkErro: boolean; rede: "ok" | "ausente" | "erro"; arquivoIlegivel: boolean; arquivoErro: boolean; integracaoErro: boolean; legacy: boolean; sinais: SinaisDeDado; pullErro: boolean; segredosErro: boolean; servicoErro: boolean; chaveDoPareamento: string | null }> = {}, mundo?: Mundo) {
+  const m: Mundo = mundo ?? { chamadas: [], maquinaGravada: null, guardado: null, segredosCriados: [], servicoCriado: false, registroUsado: null, pulls: [], sementes: 0, arquivo: renderDesligado(), app: { ligado: false }, updater: { ligado: false }, segredosDocker: [], servicoArgs: null };
+  const o = { app: APP_NOVO, valida: true, reason: "ok", release: "ok", checkErro: false, rede: "ok", arquivoIlegivel: false, arquivoErro: false, integracaoErro: false, legacy: false, sinais: SEM_SINAIS, pullErro: false, segredosErro: false, servicoErro: false, chaveDoPareamento: CHAVE, ...over } as const;
   const reg = (c: string) => m.chamadas.push(c);
   const deps: PinfyDeps = {
     agora: () => 1_758_900_000_000,
@@ -112,6 +114,11 @@ function montar(over: Partial<{ app: string | null; valida: boolean; reason: str
       credencial: async () => (reg("console.credencial"), { username: "pinfy-user", token: "token-secreto-do-pinfy" }),
     },
     portainer: {
+      redeInterna: async () => {
+        reg("rede.conferir");
+        if (o.rede === "erro") throw new Error("inspeção falhou");
+        return o.rede === "ok" ? "id-da-rede-interna" : null;
+      },
       sinaisDeDado: async () => (reg("portainer.sinais"), o.sinais),
       garantirRegistro: async () => {
         reg("registro.garantir");
@@ -130,8 +137,9 @@ function montar(over: Partial<{ app: string | null; valida: boolean; reason: str
         m.segredosDocker = specs.map((s) => s.name);
       },
       removerSegredos: async () => (reg("segredos.remover"), (m.segredosCriados = []), (m.segredosDocker = []), undefined),
-      criarServico: async () => {
+      criarServico: async (a) => {
         reg("servico.criar");
+        m.servicoArgs = { redeId: a.redeId, aliases: a.aliases };
         if (o.servicoErro) throw new Error("falhou");
         m.servicoCriado = true;
       },
@@ -375,6 +383,27 @@ describe("instalarPinfy — arquivo da stack, app e updater (F4.3)", () => {
     expect(m.arquivo).toContain(`image: ${APP_VIVO}`);
     expect(m.arquivo).toContain(`image: ${UPD_VIVO}`);
     expect(m.arquivo).not.toContain(":1.0.0\n");
+  });
+});
+
+describe("instalarPinfy — rede interna conferida (F4.4)", () => {
+  it("rede interna fora do app recusa antes de escrever", async () => {
+    for (const rede of ["ausente", "erro"] as const) {
+      const { deps, m } = montar({ rede });
+      expect(await instalarPinfy(deps)).toEqual({ ok: false, motivo: "rede_interna_ausente" });
+      expect(semEscrita(m)).toEqual([]);
+      expect(m.chamadas).not.toContain("maquina.cunhar");
+      expect(m.chamadas).not.toContain("console.check");
+      expect(m.servicoCriado).toBe(false);
+      expect(m.guardado).toBeNull();
+    }
+  });
+
+  it("o serviço é criado na rede conferida, com os aliases pinfy-app e pinfy", async () => {
+    const { deps, m } = montar();
+    await instalarPinfy(deps);
+    expect(m.servicoArgs).toEqual({ redeId: "id-da-rede-interna", aliases: ["pinfy-app", "pinfy"] });
+    expect(m.chamadas.indexOf("rede.conferir")).toBeLessThan(m.chamadas.indexOf("segredos.criar"));
   });
 });
 

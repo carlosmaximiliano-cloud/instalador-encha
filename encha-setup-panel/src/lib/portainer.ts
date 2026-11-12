@@ -432,6 +432,18 @@ export async function getHostNetworkId(token: string, endpointId: number): Promi
   return rede.Id;
 }
 
+// Rede do Swarm pelo nome (inspeção `GET /networks/<nome>?scope=swarm`). `null` quando não existe (404).
+// Ciclo 119 F4.4: a instalação do Pinfy confere a rede interna do Tracker antes de escrever qualquer coisa.
+export async function getSwarmNetworkByName(token: string, endpointId: number, name: string): Promise<DockerNetwork | null> {
+  try {
+    const rede = await call<DockerNetwork>(`/api/endpoints/${endpointId}/docker/networks/${encodeURIComponent(name)}?scope=swarm`, { token });
+    return rede && rede.Id && rede.Name === name ? rede : null;
+  } catch (e) {
+    if (e instanceof PortainerError && e.status === 404) return null;
+    throw e;
+  }
+}
+
 // ─────────────────────────────────────────────────────────────────────────
 // Spec completo de SERVIÇO Swarm de longa duração (ex.: `encha-guard`,
 // C5/C6) — superset do ContainerSpec/TaskTemplate usados por SwarmJobSpec

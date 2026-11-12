@@ -38,6 +38,11 @@ const RECUSAS: Record<MotivoRecusa, Record<Locale, string>> = {
     en: "This Encha Tracker version does not support WhatsApp yet. Update the Tracker and try again.",
     es: "Esta versión de Encha Tracker aún no admite WhatsApp. Actualice el Tracker e inténtelo de nuevo.",
   },
+  rede_interna_ausente: {
+    pt: "A rede interna do Tracker não foi encontrada no Tracker em execução. Nada foi alterado; fale com o suporte.",
+    en: "The Tracker internal network was not found on the running Tracker. Nothing was changed; contact support.",
+    es: "No se encontró la red interna del Tracker en el Tracker en ejecución. No se cambió nada; contacte con soporte.",
+  },
   machine_id_legado: {
     pt: "Esta instalação não pode ser pareada automaticamente. Fale com o suporte.",
     en: "This installation cannot be paired automatically. Contact support.",
