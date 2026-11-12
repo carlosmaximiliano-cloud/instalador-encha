@@ -2,6 +2,7 @@ import { z } from "zod";
 import { type DockerSecretSpec, type StackDefinition, type SwarmContext, fqdn, strongPassword } from "./types";
 import { randomBytes } from "node:crypto";
 import { BASE_SEGREDO_SENHA_ADMIN } from "./encha-tracker-segredos";
+import { envsAppPinfy, envsUpdaterPinfy, segredosAppPinfy, segredosTopoPinfy, servicoPinfy } from "./encha-tracker-pinfy";
 
 // Console EnchaT — o mesmo Console emite licenças de EnchaT e Encha
 // Tracker, discriminadas por `produto` (ver Ciclo 18b, repo EnchaT
@@ -264,7 +265,7 @@ services:
       TRACKER_MACHINE_ID: "${san(ctx.machineId ?? "")}"
       TRACKER_UPDATER_URL: "http://encha_tracker_updater:9000"
       TRACKER_UPDATER_TOKEN: "${secrets.updater_token}"
-    deploy:
+${envsAppPinfy(ctx.pinfy)}${segredosAppPinfy(ctx.pinfy)}    deploy:
       replicas: 1
       update_config:
         order: start-first
@@ -314,7 +315,7 @@ services:
       TRACKER_HEALTHZ_URL: "http://encha_tracker_app:8080/api/healthz"
       TRACKER_STATE_FILE: "/data/estado.json"
       PORT: "9000"
-    deploy:
+${envsUpdaterPinfy(ctx.pinfy)}    deploy:
       replicas: 1
       restart_policy:
         condition: any
@@ -339,7 +340,7 @@ services:
       placement:
         constraints:
           - node.role == manager
-
+${servicoPinfy(ctx.pinfy)}
 volumes:
   encha_tracker_updater_data:
     external: true
@@ -352,7 +353,7 @@ networks:
   encha_tracker_net:
     driver: overlay
     attachable: true
-`;
+${segredosTopoPinfy(ctx.pinfy)}`;
   },
   postInstall: {
     accessUrl: (v) => `https://${(v as z.infer<typeof schema>).dominio_tracker}`,

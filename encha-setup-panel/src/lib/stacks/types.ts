@@ -65,6 +65,27 @@ export type SwarmContext = {
    * antigo. O generateYaml só LÊ este campo — nunca consulta imagem (é puro).
    */
   imagensSuportamSegredos?: boolean;
+  /**
+   * Plugin WhatsApp (Pinfy) do Encha Tracker (Ciclo 119 F4). A PRESENÇA deste
+   * campo é a flag: sem ele o YAML do Tracker é, byte a byte, o de antes do
+   * plugin. Só o encha-tracker-pinfy.ts lê o conteúdo.
+   */
+  pinfy?: PinfyContext;
+};
+
+export type PinfyContext = {
+  /** Repositório da imagem do Pinfy (ghcr.io/c4rl31r4/zap-api). */
+  imageRepo: string;
+  /** Tag fixada, nunca `latest`. */
+  imageTag: string;
+  /** PINFY_MACHINE_ID, cunhado uma vez (pairing-store). Vai em texto: não é segredo. */
+  machineId: string;
+  /** sha256(machineId|pinfy-app)[:16 bytes] em hex, de fingerprintEnchat. */
+  fingerprint: string;
+  /** Chave de licença `produto='pinfy'`. */
+  chave: string;
+  /** Época (só dígitos) que versiona o nome dos segredos do Docker do Pinfy. */
+  versaoSegredos: string;
 };
 
 /**

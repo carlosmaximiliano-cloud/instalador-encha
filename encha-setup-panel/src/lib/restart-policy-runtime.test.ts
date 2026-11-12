@@ -319,7 +319,8 @@ describe("fora da allowlist fica intacto", () => {
     const { tentarReconciliarRestart } = await runtime();
     await tentarReconciliarRestart(NA_JANELA, { esperar: async () => {}, convergenciaMs: 20_000 });
     const nomes = new Set(m.getServiceExact.mock.calls.map((c) => c[2]));
-    expect([...nomes].sort()).toEqual(Object.keys(IMG).sort());
+    // + o pinfy opcional do Tracker (Ciclo 119 F4.1): na allowlist, lido e tratado como "conforme" se ausente.
+    expect([...nomes].sort()).toEqual([...Object.keys(IMG), "encha_tracker_pinfy"].sort());
   });
 });
 

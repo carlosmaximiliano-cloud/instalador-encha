@@ -198,6 +198,38 @@ describe("aplicarPatchRestartCompose — enchat", () => {
   });
 });
 
+describe("STACK_RESTART_TRACKER — pinfy opcional (Ciclo 119 F4.1)", () => {
+  const pinfy = STACK_RESTART_TRACKER.servicos.find((x) => x.compose === "pinfy")!;
+  const IMG_PINFY = "ghcr.io/c4rl31r4/zap-api:2.0.1";
+
+  it("ausente é conforme, não 'pulado'", () => {
+    expect(planejarServico(pinfy, null)).toEqual({ servico: pinfy, acao: "conforme" });
+  });
+
+  it("presente fora de any é ajustado; já em any é conforme", () => {
+    expect(planejarServico(pinfy, svc(pinfy.swarm, { image: IMG_PINFY, rp: OF }))).toMatchObject({ acao: "ajustar", para: { Condition: "any", MaxAttempts: 0 } });
+    expect(planejarServico(pinfy, svc(pinfy.swarm, { image: IMG_PINFY, rp: { Condition: "any" } }))).toEqual({ servico: pinfy, acao: "conforme" });
+  });
+
+  it("imagem de outra conta ou latest não é do pinfy", () => {
+    for (const image of ["ghcr.io/cheiodecoisa/encha-tracker:1.2.3", "ghcr.io/c4rl31r4/zap-api:latest"]) {
+      expect(planejarServico(pinfy, svc(pinfy.swarm, { image, rp: OF }))).toMatchObject({ acao: "pular", motivo: "imagem_fora_do_padrao" });
+    }
+  });
+
+  it("arquivo sem o bloco pinfy: nenhum pulo novo; com o bloco em on-failure ajusta só ele", () => {
+    const sem = aplicarPatchRestartCompose(trackerNovo, STACK_RESTART_TRACKER);
+    expect(sem.nadaAFazer).toBe(true);
+    expect(sem.pulados.map((x) => x.servico)).not.toContain("pinfy");
+    const com = trackerNovo.replace(
+      "\nvolumes:",
+      `\n  pinfy:\n    image: ${IMG_PINFY}\n    deploy:\n      replicas: 1\n      restart_policy:\n        condition: on-failure\n        max_attempts: 3\n\nvolumes:`
+    );
+    const r = aplicarPatchRestartCompose(com, STACK_RESTART_TRACKER);
+    expect(r.mudancas).toEqual([{ servico: "pinfy", de: "on-failure/max_attempts=3", para: "any" }]);
+  });
+});
+
 describe("aplicarPatchRestartCompose — tracker e painel", () => {
   it("tracker: app, updater e postgres", () => {
     const r = aplicarPatchRestartCompose(trackerAntigo, STACK_RESTART_TRACKER);

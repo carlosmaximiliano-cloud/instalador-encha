@@ -104,6 +104,20 @@ const renders: Record<string, string> = {
     secretsTracker,
     ctx("ghcr.io/conta-tracker/encha-tracker", "1.2.3", { versaoSegredos: "1758900000" })
   ),
+  "encha-tracker com o plugin Pinfy": enchaTracker.generateYaml(
+    { dominio_tracker: "tracker.exemplo.com", email_ativacao: "c@exemplo.com", senha_admin: "SenhaForte#123" },
+    secretsTracker,
+    ctx("ghcr.io/conta-tracker/encha-tracker", "1.2.3", {
+      pinfy: {
+        imageRepo: "ghcr.io/c4rl31r4/zap-api",
+        imageTag: "2.0.1",
+        machineId: "0123456789abcdef0123456789abcdef",
+        fingerprint: "58132042721689d3e6fb25654444e5b7",
+        chave: "CHAVE-PINFY-1234",
+        versaoSegredos: "1758900000",
+      },
+    })
+  ),
 };
 
 const arquivos: Record<string, string> = {
@@ -126,6 +140,7 @@ describe("restart_policy dos templates: any, sem max_attempts, banco sem start-f
       ["enchat_app", "enchat_pinfy", "enchat_postgres", "enchat_updater"]
     );
     expect(servicosDoYaml(renders["encha-tracker"]).map((s) => s.nome).sort()).toEqual(["app", "postgres", "updater"]);
+    expect(servicosDoYaml(renders["encha-tracker com o plugin Pinfy"]).map((s) => s.nome).sort()).toEqual(["app", "pinfy", "postgres", "updater"]);
     expect(servicosDoYaml(arquivos["encha-setup-panel/docker-stack.yaml"]).map((s) => s.nome)).toContain("panel");
   });
 });

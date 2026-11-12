@@ -29,6 +29,8 @@ export type ServicoRestart = {
   papel: PapelRestart;
   /** A imagem em uso é a que esperamos para este papel? */
   imagemOk: (ref: string) => boolean;
+  /** Serviço que só existe com o plugin instalado: ausente = conforme (não é "pulado"). */
+  opcional?: boolean;
 };
 
 export type StackRestart = {
@@ -48,6 +50,7 @@ const ehImgEnchat = (repos: string[]) => (ref: string): boolean => {
 };
 const ehImgTracker = (repo: "encha-tracker" | "tracker-updater") => (ref: string): boolean =>
   new RegExp(`^ghcr\\.io/cheiodecoisa/${repo}:(\\d+\\.\\d+\\.\\d+|beta-[0-9a-f]{12})${SHA}$`).test(ref);
+const ehImgPinfy = (ref: string): boolean => new RegExp(`^ghcr\\.io/c4rl31r4/zap-api:\\d+\\.\\d+\\.\\d+${SHA}$`).test(ref);
 const ehImgPainel = (ref: string): boolean => /^ghcr\.io\/enchaaluno\/setup-panel:[^\s]+$/.test(ref);
 
 export const STACK_RESTART_ENCHAT: StackRestart = {
@@ -68,6 +71,8 @@ export const STACK_RESTART_TRACKER: StackRestart = {
     { compose: "postgres", swarm: "encha_tracker_postgres", papel: "banco", imagemOk: ehBanco },
     { compose: "app", swarm: "encha_tracker_app", papel: "app", imagemOk: ehImgTracker("encha-tracker") },
     { compose: "updater", swarm: "encha_tracker_updater", papel: "updater", imagemOk: ehImgTracker("tracker-updater") },
+    // Plugin WhatsApp (Ciclo 119 F4): opcional — sem o serviço nada muda; presente fora de `any` é ajustado.
+    { compose: "pinfy", swarm: "encha_tracker_pinfy", papel: "pinfy", imagemOk: ehImgPinfy, opcional: true },
   ],
 };
 
@@ -146,7 +151,7 @@ export type Passo =
   | { servico: ServicoRestart; acao: "pular"; motivo: MotivoPulo };
 
 export function planejarServico(alvo: ServicoRestart, svc: DockerServiceFull | null): Passo {
-  if (!svc) return { servico: alvo, acao: "pular", motivo: "ausente" };
+  if (!svc) return alvo.opcional ? { servico: alvo, acao: "conforme" } : { servico: alvo, acao: "pular", motivo: "ausente" };
   if (svc.Spec.Name !== alvo.swarm) return { servico: alvo, acao: "pular", motivo: "nome_fora_da_allowlist" };
   const imagem = svc.Spec.TaskTemplate?.ContainerSpec?.Image;
   if (!imagem || !alvo.imagemOk(imagem)) return { servico: alvo, acao: "pular", motivo: "imagem_fora_do_padrao" };
@@ -199,7 +204,7 @@ export function aplicarPatchRestartCompose(composeAtual: string, def: StackResta
   for (const alvo of def.servicos) {
     const lim = limitesDoServicoOuNull(linhas, alvo.compose);
     if (!lim) {
-      pulados.push({ servico: alvo.compose, motivo: "ausente" });
+      if (!alvo.opcional) pulados.push({ servico: alvo.compose, motivo: "ausente" });
       continue;
     }
     // Imagem literal no padrão — a mesma checagem da allowlist ao vivo.

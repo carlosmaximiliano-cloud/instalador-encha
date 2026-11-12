@@ -31,6 +31,8 @@ const SEMVER = /^\d+\.\d+\.\d+$/;
 const IMAGE_REPOS_PERMITIDOS: Readonly<Record<string, readonly string[]>> = {
   "enchat:free": ["ghcr.io/enchainterno/enchat-free"],
   "tracker:full": ["ghcr.io/cheiodecoisa/encha-tracker"],
+  // Plugin WhatsApp do Tracker (Ciclo 119 F4): conta GHCR própria, distinta da do Tracker.
+  "pinfy:full": ["ghcr.io/c4rl31r4/zap-api"],
 };
 
 export function imageRepoPermitido(app: string, edicao: string, imageRepo: string): boolean {

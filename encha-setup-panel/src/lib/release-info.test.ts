@@ -225,3 +225,12 @@ describe("fetchLatestReleaseCached — o cache é por chave", () => {
     expect(chamadas).toHaveLength(3);
   }, 30_000);
 });
+
+describe("imageRepoPermitido — pinfy (Ciclo 119 F4.1)", () => {
+  it("só a conta própria do Pinfy; nunca a do Tracker nem a do EnchaT", () => {
+    expect(imageRepoPermitido("pinfy", "full", "ghcr.io/c4rl31r4/zap-api")).toBe(true);
+    expect(imageRepoPermitido("pinfy", "full", "ghcr.io/cheiodecoisa/encha-tracker")).toBe(false);
+    expect(imageRepoPermitido("pinfy", "full", "ghcr.io/enchainterno/pinfy")).toBe(false);
+    expect(imageRepoPermitido("tracker", "full", "ghcr.io/c4rl31r4/zap-api")).toBe(false);
+  });
+});
