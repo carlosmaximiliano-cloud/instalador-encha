@@ -561,7 +561,8 @@ describe("stack do Tracker", () => {
     let chamadas = 0;
     m.getServiceExact.mockImplementation(async (_t: string, _e: number, nome: string) => {
       const s = svcs[nome];
-      // leituras: app, updater (1ª passada), updater do leitor de estado (3ª), reconferência: app, updater
+      if (!s) return null; // o pinfy (opcional, F4.3) não está instalado
+      // leituras: app, updater (+ pinfy ausente) (1ª passada), updater do leitor de estado, reconferência
       const mudou = ++chamadas > 3 && nome === "encha_tracker_updater";
       return { ID: nome, Version: { Index: mudou ? 11 : 10 }, UpdateStatus: { State: "completed" }, Spec: { Name: nome, TaskTemplate: { ContainerSpec: { Image: s.image } } } };
     });
@@ -588,6 +589,67 @@ describe("stack do Tracker", () => {
     m.listStacks.mockResolvedValue([]);
     await expect(sincronizarStackTracker(entrada("auto"))).rejects.toMatchObject({ codigo: "stack_externa" });
     expect((await store()).lerEstadoSync("encha_tracker").autoDisabledReason).toBe("stack_externa");
+  });
+});
+
+describe("stack do Tracker com o plugin Pinfy (Ciclo 119 F4.3)", () => {
+  const PINFY_ARQ = "ghcr.io/c4rl31r4/zap-api:1.0.0";
+  const PINFY_VIVO = "ghcr.io/c4rl31r4/zap-api:1.0.1";
+  const comPinfy = enchaTracker.generateYaml(
+    { dominio_tracker: "tracker.exemplo.com", email_ativacao: "c@exemplo.com", senha_admin: "SenhaForte#123" },
+    { tracker_master_key: "m", postgres_password: "p", updater_token: "u" },
+    {
+      networkName: "rede",
+      serverName: "x",
+      email: "e@x.com",
+      release: { version: "1.4.34", imageRepo: REPO_APP, imageTag: "1.4.34", obrigatoria: false },
+      machineId: "0123456789abcdef0123456789abcdef",
+      fingerprint: "f",
+      versaoSegredos: "1",
+      pinfy: { imageRepo: "ghcr.io/c4rl31r4/zap-api", imageTag: "1.0.0", machineId: "pm", fingerprint: "pf", chave: "CH", versaoSegredos: "1" },
+    }
+  );
+
+  beforeEach(() => {
+    svcs = {
+      encha_tracker_app: { image: APP_NOVO, upd: "completed" },
+      encha_tracker_updater: { image: UPD_NOVO, upd: "completed" },
+      encha_tracker_pinfy: { image: PINFY_VIVO, upd: "completed" },
+    };
+    instala();
+    m.listStacks.mockResolvedValue([
+      { Id: 77, Name: "encha_tracker", EndpointId: 7, Status: 1, CreationDate: 0, Env: [], ProjectPath: "/data/compose/77", EntryPoint: "docker-compose.yml" },
+    ]);
+    m.getStackFile.mockResolvedValue(comPinfy);
+    m.getVolumeMountpoint.mockResolvedValue("/var/lib/docker/volumes/encha_tracker_updater_data/_data");
+    m.imageExistsLocally.mockResolvedValue(true);
+    m.runOneShotJob.mockResolvedValue({ exitCode: 0, logs: `${MARCA_INICIO}\r\n${JSON.stringify({ em_andamento: false })}\r\n${MARCA_FIM}\r\n`, timedOut: false });
+  });
+
+  it("sincroniza a imagem do pinfy no arquivo", async () => {
+    const { sincronizarStackTracker } = await nucleo();
+    const r = await sincronizarStackTracker(entrada("manual"));
+    expect(r.aplicada).toBe(true);
+    const gravado = m.gravar.mock.calls[0][4] as string;
+    expect(gravado).toContain(`    image: ${PINFY_VIVO}\n`);
+    expect(gravado).not.toContain(PINFY_ARQ);
+    // do bloco `pinfy:` só a linha image: muda; o resto do arquivo (app e updater inclusos) fica byte a byte.
+    expect(r.mudancas.map((x) => x.servico)).toContain("encha_tracker_pinfy");
+    expect(gravado.replace(PINFY_VIVO, PINFY_ARQ).replace(APP_NOVO, `${REPO_APP}:1.4.34`).replace(UPD_NOVO, `${REPO_UPD}:1.4.34`)).toBe(comPinfy);
+  });
+
+  it("pinfy no arquivo e já igual ao vivo: nada a gravar; sem o serviço vivo, o bloco nem é olhado", async () => {
+    const { sincronizarStackTracker } = await nucleo();
+    svcs.encha_tracker_pinfy.image = PINFY_ARQ;
+    svcs.encha_tracker_app.image = `${REPO_APP}:1.4.34`;
+    svcs.encha_tracker_updater.image = `${REPO_UPD}:1.4.34`;
+    expect((await sincronizarStackTracker(entrada("auto"))).aplicada).toBe(false);
+    delete svcs.encha_tracker_pinfy;
+    svcs.encha_tracker_app.image = APP_NOVO;
+    const r = await sincronizarStackTracker(entrada("manual"));
+    expect(r.aplicada).toBe(true);
+    expect((m.gravar.mock.calls[0][4] as string)).toContain(`    image: ${PINFY_ARQ}\n`);
+    expect(r.mudancas.map((x) => x.servico)).not.toContain("encha_tracker_pinfy");
   });
 });
 

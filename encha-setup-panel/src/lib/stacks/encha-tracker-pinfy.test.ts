@@ -8,7 +8,14 @@ import {
   PINFY_REGISTRY_URL,
   PINFY_SERVICO_SWARM,
   PINFY_VERSAO_MINIMA_APP,
+  PinfyArquivoError,
+  aplicarPinfyNoArquivo,
+  removerPinfyDoArquivo,
   segredosDockerDoPinfy,
+  specAppComPinfy,
+  specAppSemPinfy,
+  specUpdaterComPinfy,
+  specUpdaterSemPinfy,
   urlBancoPinfy,
 } from "./encha-tracker-pinfy";
 import { fingerprintEnchat } from "../enchat-fingerprint";
@@ -142,5 +149,50 @@ describe("pinfy — constantes e segredos", () => {
 
   it("época inválida lança (bug no installer, não estado válido)", () => {
     expect(() => segredosDockerDoPinfy({ ...pinfy, versaoSegredos: "x" }, { masterKey: "a", dbSenha: "b", panelPassword: "c", sessionKey: "d", chave: "e" })).toThrow();
+  });
+});
+
+describe("pinfy — patch do arquivo da stack (F4.3)", () => {
+  it("aplicar no arquivo sem o plugin dá exatamente o render com o plugin (fonte única)", () => {
+    expect(aplicarPinfyNoArquivo(desligado(), pinfy)).toBe(ligado());
+  });
+
+  it("remover é o inverso exato; aplicar duas vezes não duplica nada", () => {
+    expect(removerPinfyDoArquivo(ligado())).toBe(desligado());
+    expect(removerPinfyDoArquivo(desligado())).toBe(desligado());
+    expect(aplicarPinfyNoArquivo(ligado(), pinfy)).toBe(ligado());
+  });
+
+  it("o pinfy do arquivo vem de servicoPinfy: networks em forma longa, image trocada ou outra tag, nada de cópia de texto", () => {
+    const outraTag = aplicarPinfyNoArquivo(desligado(), { ...pinfy, imageTag: "2.0.2" });
+    expect(outraTag).toBe(enchaTracker.generateYaml(values, secrets, { ...ctxBase, pinfy: { ...pinfy, imageTag: "2.0.2" } }));
+    expect(bloco(outraTag, "pinfy")).toContain("zap-api:2.0.2");
+  });
+
+  it("arquivo sem as âncoras ou com segredos de topo próprios lança, sem escrever nada", () => {
+    expect(() => aplicarPinfyNoArquivo("services:\n  x:\n    image: y\n", pinfy)).toThrow(PinfyArquivoError);
+    expect(() => aplicarPinfyNoArquivo(desligado() + "\nsecrets:\n  s:\n    external: true\n", pinfy)).toThrow(PinfyArquivoError);
+  });
+
+  it("serviços vivos: envs e segredos do plugin entram e saem; o resto do Spec fica", () => {
+    const app = { Name: "encha_tracker_app", TaskTemplate: { ContainerSpec: { Image: "x", Env: ["A=1"], Secrets: [{ SecretName: "outro" }] }, Placement: { p: 1 } } };
+    const criados = ["encha_tracker_pinfy_master_key", "encha_tracker_pinfy_db_senha"].map((base) => ({ base, id: `id-${base}`, nome: `${base}_1` }));
+    const ligadoApp = specAppComPinfy(app, criados);
+    expect(ligadoApp.TaskTemplate.ContainerSpec.Env).toEqual([
+      "A=1",
+      "TRACKER_PINFY_MASTER_KEY_FILE=/run/secrets/encha_tracker_pinfy_master_key",
+      "TRACKER_PINFY_DB_SENHA_FILE=/run/secrets/encha_tracker_pinfy_db_senha",
+    ]);
+    expect(ligadoApp.TaskTemplate.ContainerSpec.Secrets).toHaveLength(3);
+    expect(ligadoApp.TaskTemplate.Placement).toEqual({ p: 1 });
+    expect(specAppSemPinfy(ligadoApp)).toEqual(app);
+    expect(specAppComPinfy(ligadoApp, criados)).toEqual(ligadoApp);
+
+    const upd = { Name: "encha_tracker_updater", TaskTemplate: { ContainerSpec: { Image: "u", Env: ["PORT=9000"] } } };
+    const ligadoUpd = specUpdaterComPinfy(upd, pinfy);
+    expect(ligadoUpd.TaskTemplate.ContainerSpec.Env).toContain(`PINFY_HEALTHZ_URL=${PINFY_HEALTHZ_URL}`);
+    expect(ligadoUpd.TaskTemplate.ContainerSpec.Env).toContain("PINFY_SERVICE=encha_tracker_pinfy");
+    expect(ligadoUpd.TaskTemplate.ContainerSpec.Env).toContain(`PINFY_FINGERPRINT=${pinfy.fingerprint}`);
+    expect(specUpdaterSemPinfy(ligadoUpd)).toEqual(upd);
   });
 });

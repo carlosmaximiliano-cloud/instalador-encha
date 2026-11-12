@@ -161,3 +161,93 @@ export function segredosDockerDoPinfy(p: PinfyContext, v: ValoresSegredosPinfy):
   };
   return BASES_SEGREDOS_PINFY.map((base) => ({ base, name: nomeSegredoVersionado(base, versao), value: valor[base] }));
 }
+
+// ─────────────────────────────────────────────────────────────────────────
+// Arquivo da stack e serviços vivos (F4.3). O arquivo gravado pelo painel é o
+// PATCH do arquivo atual (nunca um YAML regenerado): cada trecho inserido vem
+// das mesmas funções do render (`servicoPinfy`, `envs*Pinfy`, `segredos*Pinfy`),
+// de modo que "arquivo do plugin ligado" == render com `ctx.pinfy`. Fonte única.
+// ─────────────────────────────────────────────────────────────────────────
+
+export class PinfyArquivoError extends Error {}
+
+function trocarUma(compose: string, re: RegExp, novo: (achado: string) => string, rotulo: string): string {
+  const achados = compose.match(re) ?? [];
+  if (achados.length !== 1) throw new PinfyArquivoError(`compose_inesperado: ${rotulo} (${achados.length} ocorrências)`);
+  return compose.replace(re, (m) => novo(m));
+}
+
+/** Tira do arquivo tudo que a instalação pôs (inverso exato de `aplicarPinfyNoArquivo`). Idempotente. */
+export function removerPinfyDoArquivo(compose: string): string {
+  return (
+    compose
+      // serviço pinfy: o bloco inteiro, os comentários de cima e a linha em branco antes
+      .replace(/\n?(?: {2}#.*\n)* {2}pinfy:\n(?: {4}.*\n)+/, "")
+      .replace(/^ {6}TRACKER_PINFY_\w+: .*\n/gm, "")
+      .replace(/^ {6}PINFY_(?:SERVICE|IMAGEM_PADRAO|HEALTHZ_URL|CHAVE|FINGERPRINT): .*\n/gm, "")
+      // montagens de segredos do app (só se todas forem do Pinfy)
+      .replace(/^ {4}secrets:\n(?: {6}- source: encha_tracker_pinfy_\w+\n(?: {8}\w+: .*\n)+)+/m, "")
+      // segredos externos de topo
+      .replace(/\nsecrets:\n(?: {2}encha_tracker_pinfy_\w+:\n(?: {4}\w+: .*\n)+)+/, "")
+  );
+}
+
+/** Acrescenta o plugin ao arquivo ATUAL. Ancoras ausentes ou ambíguas lançam `PinfyArquivoError` (nada é escrito). */
+export function aplicarPinfyNoArquivo(compose: string, p: PinfyContext): string {
+  let c = removerPinfyDoArquivo(compose);
+  c = trocarUma(c, /^ {6}TRACKER_UPDATER_TOKEN: .*\n(?= {4}deploy:\n)/gm, (m) => m + envsAppPinfy(p) + segredosAppPinfy(p), "serviço app");
+  c = trocarUma(c, /^ {6}PORT: "9000"\n(?= {4}deploy:\n)/gm, (m) => m + envsUpdaterPinfy(p), "serviço updater");
+  c = trocarUma(c, /\n(?=\nvolumes:\n)/g, (m) => m + servicoPinfy(p), "fim dos serviços");
+  if (/^secrets:/m.test(c) || !c.endsWith("\n")) throw new PinfyArquivoError("compose_inesperado: segredos de topo já existem");
+  return c + segredosTopoPinfy(p);
+}
+
+// Serviços vivos (Portainer/Docker): o resto do Spec é preservado; só mudam envs e segredos do Pinfy.
+type SpecVivo = { TaskTemplate?: { ContainerSpec?: { Env?: string[]; Secrets?: unknown[]; [k: string]: unknown }; [k: string]: unknown }; [k: string]: unknown };
+export type SegredoCriado = { base: string; id: string; nome: string };
+
+const NOMES_ENVS_UPDATER = ["PINFY_SERVICE", "PINFY_IMAGEM_PADRAO", "PINFY_HEALTHZ_URL", "PINFY_CHAVE", "PINFY_FINGERPRINT"] as const;
+const ehSegredoPinfy = (s: unknown): boolean => String((s as { SecretName?: string })?.SecretName ?? "").startsWith("encha_tracker_pinfy_");
+
+function comContainer<T extends SpecVivo>(spec: T, f: (cs: NonNullable<NonNullable<SpecVivo["TaskTemplate"]>["ContainerSpec"]>) => Record<string, unknown>): T {
+  const tt = spec.TaskTemplate ?? {};
+  return { ...spec, TaskTemplate: { ...tt, ContainerSpec: { ...(tt.ContainerSpec ?? {}), ...f(tt.ContainerSpec ?? {}) } } } as T;
+}
+
+export function specAppComPinfy<T extends SpecVivo>(spec: T, criados: SegredoCriado[]): T {
+  return comContainer(specAppSemPinfy(spec), (cs) => ({
+    Env: [...(cs.Env ?? []), `TRACKER_PINFY_MASTER_KEY_FILE=/run/secrets/${BASE_PINFY_MASTER_KEY}`, `TRACKER_PINFY_DB_SENHA_FILE=/run/secrets/${BASE_PINFY_DB_SENHA}`],
+    Secrets: [
+      ...(cs.Secrets ?? []),
+      ...MONTAGENS_APP.map((base) => {
+        const s = criados.find((c) => c.base === base);
+        if (!s) throw new Error(`segredo ${base} não foi criado`);
+        return { SecretID: s.id, SecretName: s.nome, File: { Name: base, UID: DONO.uid, GID: DONO.gid, Mode: 0o400 } };
+      }),
+    ],
+  }));
+}
+
+export function specAppSemPinfy<T extends SpecVivo>(spec: T): T {
+  return comContainer(spec, (cs) => ({
+    Env: (cs.Env ?? []).filter((e) => !e.startsWith("TRACKER_PINFY_")),
+    Secrets: (cs.Secrets ?? []).filter((s) => !ehSegredoPinfy(s)),
+  }));
+}
+
+export function specUpdaterComPinfy<T extends SpecVivo>(spec: T, p: PinfyContext): T {
+  return comContainer(specUpdaterSemPinfy(spec), (cs) => ({
+    Env: [
+      ...(cs.Env ?? []),
+      `PINFY_SERVICE=${PINFY_SERVICO_SWARM}`,
+      `PINFY_IMAGEM_PADRAO=${san(p.imageRepo)}`,
+      `PINFY_HEALTHZ_URL=${PINFY_HEALTHZ_URL}`,
+      `PINFY_CHAVE=${san(p.chave)}`,
+      `PINFY_FINGERPRINT=${san(p.fingerprint)}`,
+    ],
+  }));
+}
+
+export function specUpdaterSemPinfy<T extends SpecVivo>(spec: T): T {
+  return comContainer(spec, (cs) => ({ Env: (cs.Env ?? []).filter((e) => !NOMES_ENVS_UPDATER.some((n) => e.startsWith(`${n}=`))) }));
+}

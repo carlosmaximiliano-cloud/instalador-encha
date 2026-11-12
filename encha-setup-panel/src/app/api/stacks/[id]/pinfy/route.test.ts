@@ -9,6 +9,7 @@ const m = vi.hoisted(() => ({
   discover: vi.fn(),
   getServiceExact: vi.fn(),
   instalar: vi.fn(),
+  desinstalar: vi.fn(),
   deps: vi.fn(),
   guardado: vi.fn(),
   ativo: vi.fn(),
@@ -27,7 +28,7 @@ vi.mock("@/lib/pairing-store", () => ({
   falharPareamento: vi.fn(),
 }));
 vi.mock("@/lib/license-pairing", () => ({ pairStart: vi.fn(), pairPoll: vi.fn(), PairingError: class extends Error {} }));
-vi.mock("@/lib/pinfy-instalacao", () => ({ criarDepsReais: m.deps, instalarPinfy: m.instalar, lerGuardadoReal: m.guardado }));
+vi.mock("@/lib/pinfy-instalacao", () => ({ criarDepsReais: m.deps, instalarPinfy: m.instalar, desinstalarPinfy: m.desinstalar, lerGuardadoReal: m.guardado }));
 vi.mock("@/lib/audit", () => ({ logAudit: vi.fn() }));
 vi.mock("@/lib/security/rate-limit", () => ({ checkRateLimit: () => ({ allowed: true, resetMs: 0 }) }));
 
@@ -98,5 +99,18 @@ describe("rota /api/stacks/[id]/pinfy", () => {
     const r = await POST(post({ acao: "instalar" }), ctx("encha-tracker"));
     expect(r.status).toBe(200);
     expect(await r.json()).toEqual({ ok: true, reinstalacao: false });
+  });
+
+  it("desinstalar: 200 ok; falha vira 409 traduzido; id errado = 404; nada de instalar no caminho", async () => {
+    m.desinstalar.mockResolvedValue({ ok: true });
+    const r = await POST(post({ acao: "desinstalar" }), ctx("encha-tracker"));
+    expect(r.status).toBe(200);
+    expect(await r.json()).toEqual({ ok: true });
+    m.desinstalar.mockResolvedValue({ ok: false, motivo: "falha_desinstalar", detalhe: "arquivo" });
+    const f = await POST(post({ acao: "desinstalar" }), ctx("encha-tracker"));
+    expect(f.status).toBe(409);
+    expect((await f.json()).error).toBe("falha_desinstalar");
+    expect((await POST(post({ acao: "desinstalar" }), ctx("enchat"))).status).toBe(404);
+    expect(m.instalar).not.toHaveBeenCalled();
   });
 });

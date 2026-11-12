@@ -14,6 +14,10 @@ export type PinfyButtonText = {
   pairingFailed: string;
   install: string;
   installing: string;
+  uninstall: string;
+  uninstalling: string;
+  uninstalled: string;
+  keepsData: string;
   done: string;
   doneAgain: string;
   close: string;
@@ -37,6 +41,10 @@ export const pinfyButtonText: Record<Locale, PinfyButtonText> = {
     pairingFailed: "O pareamento não foi concluído. Gere um novo código.",
     install: "Instalar",
     installing: "Instalando…",
+    uninstall: "Desinstalar",
+    uninstalling: "Desinstalando…",
+    uninstalled: "WhatsApp desinstalado. Suas chaves e seus dados foram mantidos.",
+    keepsData: "Desinstalar tira só o serviço do WhatsApp; os dados do Tracker e as chaves ficam, para reinstalar sem perder o pareamento.",
     done: "WhatsApp instalado.",
     doneAgain: "WhatsApp reinstalado com as chaves que já existiam.",
     close: "Fechar",
@@ -58,6 +66,10 @@ export const pinfyButtonText: Record<Locale, PinfyButtonText> = {
     pairingFailed: "Pairing was not completed. Generate a new code.",
     install: "Install",
     installing: "Installing…",
+    uninstall: "Uninstall",
+    uninstalling: "Uninstalling…",
+    uninstalled: "WhatsApp uninstalled. Your keys and data were kept.",
+    keepsData: "Uninstalling only removes the WhatsApp service; Tracker data and keys stay, so you can reinstall without losing the pairing.",
     done: "WhatsApp installed.",
     doneAgain: "WhatsApp reinstalled with the keys that already existed.",
     close: "Close",
@@ -79,6 +91,10 @@ export const pinfyButtonText: Record<Locale, PinfyButtonText> = {
     pairingFailed: "El emparejamiento no se completó. Genere un nuevo código.",
     install: "Instalar",
     installing: "Instalando…",
+    uninstall: "Desinstalar",
+    uninstalling: "Desinstalando…",
+    uninstalled: "WhatsApp desinstalado. Sus claves y datos se conservaron.",
+    keepsData: "Desinstalar solo quita el servicio de WhatsApp; los datos del Tracker y las claves se conservan, para reinstalar sin perder el emparejamiento.",
     done: "WhatsApp instalado.",
     doneAgain: "WhatsApp reinstalado con las claves que ya existían.",
     close: "Cerrar",

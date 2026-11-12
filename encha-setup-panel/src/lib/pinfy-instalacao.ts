@@ -11,8 +11,11 @@
 //   valida:true -> sinais de dado existente (sem guardado) -> release publicada ->
 //   credencial própria -> registro "GHCR Encha Pinfy" -> pré-pull -> segredos
 //   guardados (ou gerados UMA vez) -> segredos Docker -> serviço pinfy.
-// Estado intermediário (F4.2): o serviço sobe sem o arquivo da stack e sem as envs
-// do app e do updater (F4.3). Esta etapa não é publicável sozinha.
+// F4.3 completa a instalação: depois dos segredos Docker vem o ARQUIVO da stack
+// (patch do arquivo atual, compare-and-swap, imagens vivas de app e updater),
+// depois o serviço pinfy, depois as envs/segredos do app e as cinco envs do updater.
+// `desinstalarPinfy` é a ordem inversa e nunca apaga dado (guardado, machine id,
+// schema, volumes).
 //
 // Nunca: PUT da stack (updateSwarmStack), registro `ghcr.io` do Tracker, valor de
 // segredo em log/auditoria/resposta.
@@ -39,10 +42,14 @@ import {
   pullImageWithRegistry,
   removeDockerSecret,
   removeService,
+  updateService,
   type DockerServiceFull,
   type ServiceSpec,
 } from "./portainer";
 import { LABEL_SEGREDO_BASE, LABEL_SEGREDO_STACK } from "./docker-secrets";
+import { gravarComposeEmDisco } from "./stack-disco";
+import { liberarLease, tentarLeaseDetalhado } from "./stack-sync-store";
+import { aplicarPatchTracker, ehImgTracker, STACK_TRACKER } from "./sincronizar-stack";
 import {
   BASES_SEGREDOS_PINFY,
   BASE_PINFY_CHAVE,
@@ -56,13 +63,21 @@ import {
   PINFY_SERVICO_SWARM,
   PINFY_STACK_CHAVE,
   PINFY_VERSAO_MINIMA_APP,
+  aplicarPinfyNoArquivo,
+  removerPinfyDoArquivo,
   segredosDockerDoPinfy,
+  specAppComPinfy,
+  specAppSemPinfy,
+  specUpdaterComPinfy,
+  specUpdaterSemPinfy,
+  type SegredoCriado,
   type ValoresSegredosPinfy,
 } from "./stacks/encha-tracker-pinfy";
-import type { DockerSecretSpec } from "./stacks/types";
+import type { DockerSecretSpec, PinfyContext } from "./stacks/types";
 
 export const STACK_TRACKER_SWARM = "encha_tracker";
 export const SERVICO_APP_TRACKER = "encha_tracker_app";
+export const SERVICO_UPDATER_TRACKER = "encha_tracker_updater";
 const CONSOLE_BASE_URL = "https://console.enchat.pro";
 const REDE_INTERNA = "encha_tracker_encha_tracker_net";
 
@@ -77,7 +92,10 @@ export type MotivoRecusa =
   | "falha_registro"
   | "falha_pull"
   | "falha_segredos"
-  | "falha_servico";
+  | "falha_servico"
+  | "falha_arquivo" // arquivo da stack ilegível, sem as âncoras esperadas ou gravação recusada
+  | "falha_integracao" // envs/segredos do app ou do updater não aplicados
+  | "falha_desinstalar";
 
 export type ResultadoInstalacao =
   | { ok: true; imagem: string; reinstalacao: boolean }
@@ -105,6 +123,11 @@ export type PinfyDeps = {
   };
   guardado: { ler: () => Guardado | null; gravar: (g: Guardado) => void };
   pareamento: { chave: () => string | null };
+  /** Arquivo da stack `encha_tracker` no Portainer. `gravar` é compare-and-swap (esperado -> novo), sob lease. */
+  arquivo: {
+    ler: () => Promise<{ compose: string; imagemApp: string; imagemUpdater: string }>;
+    gravar: (esperado: string, novo: string) => Promise<void>;
+  };
   console: {
     check: (chave: string, fingerprint: string) => Promise<{ valida: boolean; reason?: string }>;
     release: (chave: string) => Promise<ReleasePinfy | null>;
@@ -118,6 +141,14 @@ export type PinfyDeps = {
     removerSegredos: (nomes: string[]) => Promise<void>;
     criarServico: (a: { imagem: string; registryId: number; machineId: string; segredos: DockerSecretSpec[] }) => Promise<void>;
     removerServico: () => Promise<void>;
+    /** Envs `TRACKER_PINFY_*_FILE` e os dois segredos montados no serviço `app` vivo. */
+    ligarApp: (segredos: DockerSecretSpec[]) => Promise<void>;
+    desligarApp: () => Promise<void>;
+    /** As cinco envs `PINFY_*` do updater vivo. */
+    ligarUpdater: (p: PinfyContext) => Promise<void>;
+    desligarUpdater: () => Promise<void>;
+    /** Apaga os segredos DOCKER do Pinfy (o guardado cifrado do painel não é tocado). */
+    removerSegredosDoPinfy: () => Promise<void>;
   };
   auditar: (evento: "ok" | "falha", meta: Record<string, unknown>) => void;
 };
@@ -182,6 +213,28 @@ export async function instalarPinfy(deps: PinfyDeps): Promise<ResultadoInstalaca
   if (!release) return recusa("sem_release");
   const imagem = imagemDoPinfy(release);
 
+  // 6b. o arquivo da stack é lido e o patch calculado ANTES de qualquer escrita: arquivo ilegível ou sem
+  // as âncoras esperadas recusa sem deixar nada para trás (o arquivo só é gravado depois dos segredos).
+  const versaoSegredos = String(Math.floor(deps.agora() / 1000));
+  const chaveDaInstalacao = chave;
+  const ctxPinfy: PinfyContext = {
+    imageRepo: release.imageRepo,
+    imageTag: release.imageTag,
+    machineId: maquina.machineId,
+    fingerprint: maquina.fingerprint,
+    chave: chaveDaInstalacao,
+    versaoSegredos,
+  };
+  let arquivoAtual: string;
+  let arquivoNovo: string;
+  try {
+    const lido = await deps.arquivo.ler();
+    arquivoAtual = lido.compose;
+    arquivoNovo = aplicarPatchTracker(aplicarPinfyNoArquivo(lido.compose, ctxPinfy), lido.imagemApp, lido.imagemUpdater).compose;
+  } catch {
+    return recusa("falha_arquivo");
+  }
+
   // 7. credencial PRÓPRIA do Pinfy, registro Portainer próprio, pré-pull com ele.
   let registryId: number;
   try {
@@ -208,11 +261,7 @@ export async function instalarPinfy(deps: PinfyDeps): Promise<ResultadoInstalaca
     };
   if (!guardadoAntes) deps.guardado.gravar(valores);
 
-  const versaoSegredos = String(Math.floor(deps.agora() / 1000));
-  const specs = segredosDockerDoPinfy(
-    { imageRepo: release.imageRepo, imageTag: release.imageTag, machineId: maquina.machineId, fingerprint: maquina.fingerprint, chave, versaoSegredos },
-    valores
-  );
+  const specs = segredosDockerDoPinfy(ctxPinfy, valores);
   try {
     await deps.portainer.criarSegredos(specs);
   } catch {
@@ -220,16 +269,79 @@ export async function instalarPinfy(deps: PinfyDeps): Promise<ResultadoInstalaca
     return recusa("falha_segredos");
   }
 
-  // 9. o serviço pinfy, com o registro próprio. Falha desfaz o que este passo criou; o guardado fica.
+  const nomes = specs.map((s) => s.name);
+  const desfazerSegredos = () => deps.portainer.removerSegredos(nomes).catch(() => {});
+  const desfazerArquivo = async () => {
+    if (arquivoNovo !== arquivoAtual) await deps.arquivo.gravar(arquivoNovo, arquivoAtual).catch(() => {});
+  };
+
+  // 9. o arquivo da stack ANTES do serviço: um "Update the stack" no meio nunca remove o pinfy.
+  try {
+    if (arquivoNovo !== arquivoAtual) await deps.arquivo.gravar(arquivoAtual, arquivoNovo);
+  } catch {
+    await desfazerSegredos();
+    return recusa("falha_arquivo");
+  }
+
+  // 10. o serviço pinfy, com o registro próprio. Falha desfaz o que os passos criaram; o guardado fica.
   try {
     await deps.portainer.criarServico({ imagem, registryId, machineId: maquina.machineId, segredos: specs });
   } catch {
     await deps.portainer.removerServico().catch(() => {});
-    await deps.portainer.removerSegredos(specs.map((s) => s.name)).catch(() => {});
+    await desfazerArquivo();
+    await desfazerSegredos();
     return recusa("falha_servico");
+  }
+
+  // 11. o app e o updater vivos passam a conhecer o plugin (envs e segredos do app; cinco envs do updater).
+  try {
+    await deps.portainer.ligarApp(specs);
+    await deps.portainer.ligarUpdater(ctxPinfy);
+  } catch {
+    await deps.portainer.desligarUpdater().catch(() => {});
+    await deps.portainer.desligarApp().catch(() => {});
+    await deps.portainer.removerServico().catch(() => {});
+    await desfazerArquivo();
+    await desfazerSegredos();
+    return recusa("falha_integracao");
   }
   deps.auditar("ok", { imagem, reinstalacao });
   return { ok: true, imagem, reinstalacao };
+}
+
+export type ResultadoDesinstalacao = { ok: true } | { ok: false; motivo: "falha_desinstalar"; detalhe: string };
+
+/**
+ * Desinstalar: a ordem inversa da instalação, idempotente (cada passo aceita "já feito").
+ * NUNCA toca: `stack_secrets` e `stack_machine_ids` do Pinfy, schema e papel `pinfy` no banco do Tracker,
+ * volumes. Só sai o que a instalação pôs: envs/segredos do updater e do app, o serviço, o bloco no arquivo
+ * da stack e os segredos DOCKER.
+ */
+export async function desinstalarPinfy(deps: PinfyDeps): Promise<ResultadoDesinstalacao> {
+  const passos: [string, () => Promise<void>][] = [
+    ["updater", () => deps.portainer.desligarUpdater()],
+    ["app", () => deps.portainer.desligarApp()],
+    ["servico", () => deps.portainer.removerServico()],
+    [
+      "arquivo",
+      async () => {
+        const lido = await deps.arquivo.ler();
+        const novo = removerPinfyDoArquivo(lido.compose);
+        if (novo !== lido.compose) await deps.arquivo.gravar(lido.compose, novo);
+      },
+    ],
+    ["segredos", () => deps.portainer.removerSegredosDoPinfy()],
+  ];
+  for (const [nome, passo] of passos) {
+    try {
+      await passo();
+    } catch {
+      deps.auditar("falha", { acao: "desinstalar", passo: nome });
+      return { ok: false, motivo: "falha_desinstalar", detalhe: nome };
+    }
+  }
+  deps.auditar("ok", { acao: "desinstalar" });
+  return { ok: true };
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -286,6 +398,15 @@ export function criarDepsReais(ctx: { token: string; endpointId: number; user: s
   const { token, endpointId, user, ip } = ctx;
   const ids = new Map<string, { id: string; nome: string }>(); // base -> segredo criado nesta rodada
 
+  // Reenvia o Spec inteiro do serviço vivo, com a troca de `f`; só atualiza se algo mudou (idempotente).
+  const trocarSpec = async (nome: string, f: (spec: DockerServiceFull["Spec"]) => DockerServiceFull["Spec"]): Promise<void> => {
+    const svc = await getServiceExact(token, endpointId, nome);
+    if (!svc) throw new Error(`serviço ${nome} ausente`);
+    const novo = f(svc.Spec);
+    if (JSON.stringify(novo) === JSON.stringify(svc.Spec)) return;
+    await updateService(token, endpointId, svc.ID, svc.Version.Index, novo as unknown as ServiceSpec);
+  };
+
   return {
     agora: () => Date.now(),
     gerarSegredo: (bytes) => randomBytes(bytes).toString("hex"),
@@ -300,6 +421,32 @@ export function criarDepsReais(ctx: { token: string; endpointId: number; user: s
       novo: () => machineIdNovo(),
     },
     guardado: { ler: lerGuardadoReal, gravar: gravarGuardadoReal },
+    arquivo: {
+      ler: async () => {
+        const [app, upd] = await Promise.all([
+          getServiceExact(token, endpointId, SERVICO_APP_TRACKER),
+          getServiceExact(token, endpointId, SERVICO_UPDATER_TRACKER),
+        ]);
+        const imagemApp = app?.Spec.TaskTemplate?.ContainerSpec?.Image ?? "";
+        const imagemUpdater = upd?.Spec.TaskTemplate?.ContainerSpec?.Image ?? "";
+        if (!ehImgTracker(imagemApp) || !ehImgTracker(imagemUpdater)) throw new Error("imagens do Tracker ilegíveis");
+        const stack = (await listStacks(token)).find((st) => st.Name === STACK_TRACKER);
+        if (!stack) throw new Error("stack encha_tracker fora do Portainer");
+        return { compose: await getStackFile(token, stack.Id), imagemApp, imagemUpdater };
+      },
+      // Compare-and-swap no disco, sob o MESMO lease da sincronização do Ciclo 101 (nunca corre com ela).
+      gravar: async (esperado, novo) => {
+        const stack = (await listStacks(token)).find((st) => st.Name === STACK_TRACKER);
+        if (!stack) throw new Error("stack encha_tracker fora do Portainer");
+        const dono = `pinfy-${process.pid}-${randomBytes(4).toString("hex")}`;
+        if (tentarLeaseDetalhado(STACK_TRACKER, dono, 10 * 60_000) !== "tomado") throw new Error("lease ocupado");
+        try {
+          await gravarComposeEmDisco(token, endpointId, stack, esperado, novo, () => getStackFile(token, stack.Id));
+        } finally {
+          liberarLease(STACK_TRACKER, dono);
+        }
+      },
+    },
     pareamento: {
       chave: () => {
         const p = pareamentoAtivo(PINFY_STACK_CHAVE);
@@ -433,12 +580,26 @@ export function criarDepsReais(ctx: { token: string; endpointId: number; user: s
         const svc = await getServiceExact(token, endpointId, PINFY_SERVICO_SWARM);
         if (svc) await removeService(token, endpointId, svc.ID);
       },
+      ligarApp: async () => {
+        const criados: SegredoCriado[] = [...ids.entries()].map(([base, v]) => ({ base, id: v.id, nome: v.nome }));
+        await trocarSpec(SERVICO_APP_TRACKER, (spec) => specAppComPinfy(spec, criados));
+      },
+      desligarApp: () => trocarSpec(SERVICO_APP_TRACKER, specAppSemPinfy),
+      ligarUpdater: (p) => trocarSpec(SERVICO_UPDATER_TRACKER, (spec) => specUpdaterComPinfy(spec, p)),
+      desligarUpdater: () => trocarSpec(SERVICO_UPDATER_TRACKER, specUpdaterSemPinfy),
+      removerSegredosDoPinfy: async () => {
+        const todos = await listDockerSecrets(token, endpointId, [`${LABEL_SEGREDO_STACK}=${STACK_TRACKER_SWARM}`]);
+        for (const s of todos) {
+          const base = s.Spec.Labels?.[LABEL_SEGREDO_BASE];
+          if (base && (BASES_SEGREDOS_PINFY as readonly string[]).includes(base)) await removeDockerSecret(token, endpointId, s.ID);
+        }
+      },
     },
     auditar: (evento, meta) =>
       logAudit({
         user,
         ip,
-        action: evento === "ok" ? "stack.install" : "stack.install.fail",
+        action: meta.acao === "desinstalar" ? (evento === "ok" ? "stack.remove" : "stack.remove.fail") : evento === "ok" ? "stack.install" : "stack.install.fail",
         target: PINFY_STACK_CHAVE,
         result: evento === "ok" ? "ok" : "error",
         meta, // nunca valor de segredo

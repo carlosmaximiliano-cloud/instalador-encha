@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { fingerprintEnchat } from "./enchat-fingerprint";
-import { appEntendePinfy, instalarPinfy, type Guardado, type PinfyDeps, type SinaisDeDado } from "./pinfy-instalacao";
+import { enchaTracker } from "./stacks/encha-tracker";
+import { aplicarPatchTracker } from "./sincronizar-stack";
+import { appEntendePinfy, desinstalarPinfy, instalarPinfy, type Guardado, type PinfyDeps, type SinaisDeDado } from "./pinfy-instalacao";
 import {
   BASES_SEGREDOS_PINFY,
   PINFY_HOSTNAME,
@@ -20,15 +22,41 @@ type Mundo = {
   registroUsado: { nome: string; url: string } | null;
   pulls: { imagem: string; registro: string }[];
   sementes: number;
+  /** O arquivo da stack no Portainer (texto). */
+  arquivo: string;
+  app: { ligado: boolean };
+  updater: { ligado: boolean };
+  segredosDocker: string[];
 };
+
+const VALUES = { dominio_tracker: "tracker.exemplo.com", email_ativacao: "c@exemplo.com", senha_admin: "SenhaForte#123" };
+const SECRETS = { tracker_master_key: "mk-fake", postgres_password: "pg-fake", updater_token: "up-fake" };
+const APP_VIVO = `ghcr.io/cheiodecoisa/encha-tracker:${PINFY_VERSAO_MINIMA_APP}`;
+const UPD_VIVO = `ghcr.io/cheiodecoisa/tracker-updater:${PINFY_VERSAO_MINIMA_APP}`;
+const ctxTracker = {
+  networkName: "rede_traefik",
+  serverName: "vps-teste",
+  email: "operador@exemplo.com",
+  release: { version: PINFY_VERSAO_MINIMA_APP, imageRepo: "ghcr.io/cheiodecoisa/encha-tracker", imageTag: PINFY_VERSAO_MINIMA_APP, obrigatoria: false },
+  machineId: "aaaabbbbccccddddaaaabbbbccccdddd",
+  fingerprint: "58132042721689d3e6fb25654444e5b7",
+  versaoSegredos: "1758900000",
+};
+const renderDesligado = () => enchaTracker.generateYaml(VALUES, SECRETS, ctxTracker);
+/** O render do plugin ligado com as imagens vivas: a verdade contra a qual o arquivo gravado é comparado. */
+const renderLigado = (m: Mundo, imageTag = "2.0.1") =>
+  enchaTracker.generateYaml(VALUES, SECRETS, {
+    ...ctxTracker,
+    pinfy: { imageRepo: "ghcr.io/c4rl31r4/zap-api", imageTag, machineId: m.maquinaGravada!.machineId, fingerprint: m.maquinaGravada!.fingerprint, chave: CHAVE, versaoSegredos: "1758900000" },
+  });
 
 const CHAVE = "CHAVE-PINFY-DE-TESTE";
 const APP_NOVO = `ghcr.io/cheiodecoisa/encha-tracker:${PINFY_VERSAO_MINIMA_APP}`;
 const SEM_SINAIS: SinaisDeDado = { servico: false, segredo: false, arquivo: false, envs: false };
 
-function montar(over: Partial<{ app: string | null; valida: boolean; reason: string; release: "ok" | "nula" | "erro"; checkErro: boolean; legacy: boolean; sinais: SinaisDeDado; pullErro: boolean; segredosErro: boolean; servicoErro: boolean; chaveDoPareamento: string | null }> = {}, mundo?: Mundo) {
-  const m: Mundo = mundo ?? { chamadas: [], maquinaGravada: null, guardado: null, segredosCriados: [], servicoCriado: false, registroUsado: null, pulls: [], sementes: 0 };
-  const o = { app: APP_NOVO, valida: true, reason: "ok", release: "ok", checkErro: false, legacy: false, sinais: SEM_SINAIS, pullErro: false, segredosErro: false, servicoErro: false, chaveDoPareamento: CHAVE, ...over } as const;
+function montar(over: Partial<{ app: string | null; valida: boolean; reason: string; release: "ok" | "nula" | "erro"; checkErro: boolean; arquivoIlegivel: boolean; arquivoErro: boolean; integracaoErro: boolean; legacy: boolean; sinais: SinaisDeDado; pullErro: boolean; segredosErro: boolean; servicoErro: boolean; chaveDoPareamento: string | null }> = {}, mundo?: Mundo) {
+  const m: Mundo = mundo ?? { chamadas: [], maquinaGravada: null, guardado: null, segredosCriados: [], servicoCriado: false, registroUsado: null, pulls: [], sementes: 0, arquivo: renderDesligado(), app: { ligado: false }, updater: { ligado: false }, segredosDocker: [] };
+  const o = { app: APP_NOVO, valida: true, reason: "ok", release: "ok", checkErro: false, arquivoIlegivel: false, arquivoErro: false, integracaoErro: false, legacy: false, sinais: SEM_SINAIS, pullErro: false, segredosErro: false, servicoErro: false, chaveDoPareamento: CHAVE, ...over } as const;
   const reg = (c: string) => m.chamadas.push(c);
   const deps: PinfyDeps = {
     agora: () => 1_758_900_000_000,
@@ -55,6 +83,19 @@ function montar(over: Partial<{ app: string | null; valida: boolean; reason: str
     guardado: {
       ler: () => (reg("guardado.ler"), m.guardado),
       gravar: (g) => (reg("guardado.gravar"), (m.guardado = g), undefined),
+    },
+    arquivo: {
+      ler: async () => {
+        reg("arquivo.ler");
+        if (o.arquivoIlegivel) throw new Error("stack externa");
+        return { compose: m.arquivo, imagemApp: APP_VIVO, imagemUpdater: UPD_VIVO };
+      },
+      gravar: async (esperado, novo) => {
+        reg("arquivo.gravar");
+        if (o.arquivoErro) throw new Error("divergiu");
+        if (m.arquivo !== esperado) throw new Error("divergiu");
+        m.arquivo = novo;
+      },
     },
     pareamento: { chave: () => (reg("pareamento.chave"), o.chaveDoPareamento) },
     console: {
@@ -86,21 +127,31 @@ function montar(over: Partial<{ app: string | null; valida: boolean; reason: str
         reg("segredos.criar");
         if (o.segredosErro) throw new Error("409");
         m.segredosCriados.push(...specs.map((s) => s.name));
+        m.segredosDocker = specs.map((s) => s.name);
       },
-      removerSegredos: async () => (reg("segredos.remover"), (m.segredosCriados = []), undefined),
+      removerSegredos: async () => (reg("segredos.remover"), (m.segredosCriados = []), (m.segredosDocker = []), undefined),
       criarServico: async () => {
         reg("servico.criar");
         if (o.servicoErro) throw new Error("falhou");
         m.servicoCriado = true;
       },
       removerServico: async () => (reg("servico.remover"), (m.servicoCriado = false), undefined),
+      ligarApp: async () => {
+        reg("app.ligar");
+        if (o.integracaoErro) throw new Error("update recusado");
+        m.app.ligado = true;
+      },
+      desligarApp: async () => (reg("app.desligar"), (m.app.ligado = false), undefined),
+      ligarUpdater: async () => (reg("updater.ligar"), (m.updater.ligado = true), undefined),
+      desligarUpdater: async () => (reg("updater.desligar"), (m.updater.ligado = false), undefined),
+      removerSegredosDoPinfy: async () => (reg("segredos.remover"), (m.segredosDocker = []), (m.segredosCriados = []), undefined),
     },
     auditar: () => reg("auditar"),
   };
   return { deps, m };
 }
 
-const ESCRITAS = ["guardado.gravar", "registro.garantir", "pull", "segredos.criar", "servico.criar", "segredo.gerar"];
+const ESCRITAS = ["guardado.gravar", "registro.garantir", "pull", "segredos.criar", "servico.criar", "segredo.gerar", "arquivo.gravar", "app.ligar", "updater.ligar"];
 const semEscrita = (m: Mundo) => m.chamadas.filter((c) => ESCRITAS.includes(c));
 
 describe("instalarPinfy — licença", () => {
@@ -261,6 +312,110 @@ describe("instalarPinfy — falha no meio desfaz o que o passo criou", () => {
     await instalarPinfy(b.deps);
     expect(b.m.guardado).toBe(antes);
     expect(b.m.sementes).toBe(4);
+  });
+});
+
+describe("instalarPinfy — arquivo da stack, app e updater (F4.3)", () => {
+  it("Update the stack não remove o pinfy: o arquivo gravado é o render do plugin ligado", async () => {
+    const { deps, m } = montar();
+    expect(await instalarPinfy(deps)).toMatchObject({ ok: true });
+    expect(m.arquivo).toBe(renderLigado(m));
+    expect(m.arquivo).toContain("\n  pinfy:\n");
+    expect(m.app.ligado && m.updater.ligado).toBe(true);
+    // a mesma instalação sobre o arquivo já com o pinfy não muda mais nada (idempotente).
+    const depois = montar({}, m);
+    await instalarPinfy(depois.deps);
+    expect(depois.m.arquivo).toBe(renderLigado(m));
+  });
+
+  it("o arquivo é gravado ANTES do serviço, e o app e o updater depois dele", async () => {
+    const { deps, m } = montar();
+    await instalarPinfy(deps);
+    const pos = (x: string) => m.chamadas.indexOf(x);
+    expect(pos("segredos.criar")).toBeLessThan(pos("arquivo.gravar"));
+    expect(pos("arquivo.gravar")).toBeLessThan(pos("servico.criar"));
+    expect(pos("servico.criar")).toBeLessThan(pos("app.ligar"));
+    expect(pos("app.ligar")).toBeLessThan(pos("updater.ligar"));
+  });
+
+  it("arquivo ilegível ou sem âncoras recusa antes de escrever qualquer coisa", async () => {
+    for (const over of [{ arquivoIlegivel: true }, {}] as const) {
+      const { deps, m } = montar(over);
+      if (!("arquivoIlegivel" in over)) m.arquivo = "services:\n  outra:\n    image: x\n";
+      expect(await instalarPinfy(deps)).toEqual({ ok: false, motivo: "falha_arquivo" });
+      expect(m.chamadas).not.toContain("registro.garantir");
+      expect(m.chamadas).not.toContain("segredos.criar");
+      expect(m.chamadas).not.toContain("arquivo.gravar");
+      expect(m.servicoCriado).toBe(false);
+    }
+  });
+
+  it("gravação do arquivo recusada (CAS) desfaz os segredos e não cria o serviço", async () => {
+    const { deps, m } = montar({ arquivoErro: true });
+    expect(await instalarPinfy(deps)).toEqual({ ok: false, motivo: "falha_arquivo" });
+    expect(m.segredosDocker).toEqual([]);
+    expect(m.servicoCriado).toBe(false);
+    expect(m.guardado).not.toBeNull();
+  });
+
+  it("falha ao ligar o app desfaz tudo (envs, serviço, arquivo, segredos) e deixa o guardado", async () => {
+    const { deps, m } = montar({ integracaoErro: true });
+    expect(await instalarPinfy(deps)).toEqual({ ok: false, motivo: "falha_integracao" });
+    expect(m.servicoCriado).toBe(false);
+    expect(m.segredosDocker).toEqual([]);
+    expect(m.arquivo).toBe(renderDesligado());
+    expect(m.app.ligado || m.updater.ligado).toBe(false);
+    expect(m.guardado).not.toBeNull();
+  });
+
+  it("o arquivo gravado preserva as imagens VIVAS do app e do updater (nunca volta versão)", async () => {
+    const { deps, m } = montar();
+    m.arquivo = renderDesligado().replace(PINFY_VERSAO_MINIMA_APP, "1.0.0");
+    await instalarPinfy(deps);
+    expect(m.arquivo).toContain(`image: ${APP_VIVO}`);
+    expect(m.arquivo).toContain(`image: ${UPD_VIVO}`);
+    expect(m.arquivo).not.toContain(":1.0.0\n");
+  });
+});
+
+describe("desinstalarPinfy", () => {
+  it("desinstalar preserva guardado, machine id e dado", async () => {
+    const a = montar();
+    await instalarPinfy(a.deps);
+    const guardado = a.m.guardado;
+    const maquina = a.m.maquinaGravada;
+    a.m.chamadas.length = 0;
+    const b = montar({}, a.m);
+    expect(await desinstalarPinfy(b.deps)).toEqual({ ok: true });
+    // o que a instalação pôs, saiu; o guardado, o machine id e o resto do arquivo ficam.
+    expect(b.m.servicoCriado).toBe(false);
+    expect(b.m.app.ligado || b.m.updater.ligado).toBe(false);
+    expect(b.m.segredosDocker).toEqual([]);
+    expect(b.m.arquivo).toBe(renderDesligado());
+    expect(b.m.guardado).toBe(guardado);
+    expect(b.m.maquinaGravada).toEqual(maquina);
+    expect(b.m.chamadas).not.toContain("guardado.gravar");
+    expect(b.m.chamadas).not.toContain("maquina.novo");
+    expect(b.m.chamadas).not.toContain("maquina.cunhar");
+  });
+
+  it("desinstalar é idempotente e reinstalar relê o guardado", async () => {
+    const a = montar();
+    await instalarPinfy(a.deps);
+    const b = montar({}, a.m);
+    await desinstalarPinfy(b.deps);
+    const c = montar({}, a.m);
+    expect(await desinstalarPinfy(c.deps)).toEqual({ ok: true });
+    expect(c.m.arquivo).toBe(renderDesligado());
+    const d = montar({}, a.m);
+    expect(await instalarPinfy(d.deps)).toMatchObject({ ok: true, reinstalacao: true });
+    expect(d.m.arquivo).toBe(renderLigado(d.m));
+  });
+
+  it("sem o app de referência o arquivo voltado tem as mesmas imagens do app (aplicarPatchTracker não é chamado)", async () => {
+    const a = montar();
+    await instalarPinfy(a.deps);
+    expect(aplicarPatchTracker(a.m.arquivo, APP_VIVO, UPD_VIVO).nadaAFazer).toBe(true);
   });
 });
 

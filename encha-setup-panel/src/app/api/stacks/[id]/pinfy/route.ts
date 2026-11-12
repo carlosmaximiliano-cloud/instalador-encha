@@ -6,7 +6,7 @@ import { checkRateLimit } from "@/lib/security/rate-limit";
 import { discoverContext, getServiceExact } from "@/lib/portainer";
 import { getOrCreateMachineId, pareamentoAtivo, criarPareamento, confirmarPareamento, consumirPareamento, falharPareamento } from "@/lib/pairing-store";
 import { pairStart, pairPoll, PairingError } from "@/lib/license-pairing";
-import { criarDepsReais, instalarPinfy, lerGuardadoReal, type MotivoRecusa } from "@/lib/pinfy-instalacao";
+import { criarDepsReais, desinstalarPinfy, instalarPinfy, lerGuardadoReal, type MotivoRecusa } from "@/lib/pinfy-instalacao";
 import { PINFY_HOSTNAME, PINFY_SERVICO_SWARM, PINFY_STACK_CHAVE } from "@/lib/stacks/encha-tracker-pinfy";
 import { logAudit } from "@/lib/audit";
 import { resolveLocale } from "@/lib/locale";
@@ -19,7 +19,7 @@ const CONSOLE_BASE_URL = "https://console.enchat.pro";
 
 type Ctx = { params: Promise<{ id: string }> };
 
-const bodySchema = z.object({ acao: z.enum(["instalar", "parear"]) });
+const bodySchema = z.object({ acao: z.enum(["instalar", "parear", "desinstalar"]) });
 
 const ERROS = {
   origem_invalida: { pt: "Origem inválida", en: "Invalid origin", es: "Origen inválido" },
@@ -88,6 +88,21 @@ const RECUSAS: Record<MotivoRecusa, Record<Locale, string>> = {
     en: "Could not create the WhatsApp service. What was created was undone.",
     es: "No fue posible crear el servicio de WhatsApp. Lo creado se deshizo.",
   },
+  falha_arquivo: {
+    pt: "Não foi possível atualizar o arquivo da stack do Tracker. Nada ficou instalado.",
+    en: "Could not update the Tracker stack file. Nothing was installed.",
+    es: "No fue posible actualizar el archivo del stack del Tracker. No quedó nada instalado.",
+  },
+  falha_integracao: {
+    pt: "Não foi possível ligar o WhatsApp ao Tracker. O que foi criado foi desfeito.",
+    en: "Could not connect WhatsApp to the Tracker. What was created was undone.",
+    es: "No fue posible conectar WhatsApp al Tracker. Lo creado se deshizo.",
+  },
+  falha_desinstalar: {
+    pt: "Não foi possível desinstalar o WhatsApp por completo. Seus dados foram mantidos; tente de novo.",
+    en: "Could not fully uninstall WhatsApp. Your data was kept; try again.",
+    es: "No fue posible desinstalar WhatsApp por completo. Sus datos se conservaron; inténtelo de nuevo.",
+  },
 };
 
 function msgMuitasTentativas(segundos: number, locale: Locale): string {
@@ -151,6 +166,16 @@ export async function POST(req: NextRequest, { params }: Ctx) {
 
   try {
     if (parsed.data.acao === "parear") return await parear(session.user, ip, locale);
+
+    if (parsed.data.acao === "desinstalar") {
+      const { endpointId } = await discoverContext(token);
+      const r = await desinstalarPinfy(criarDepsReais({ token, endpointId, user: session.user, ip }));
+      if (!r.ok) {
+        logAudit({ user: session.user, ip, action: "stack.remove.fail", target: PINFY_STACK_CHAVE, result: "error", meta: { motivo: r.motivo, passo: r.detalhe } });
+        return NextResponse.json({ ok: false, error: r.motivo, message: RECUSAS.falha_desinstalar[locale] ?? RECUSAS.falha_desinstalar.pt }, { status: 409 });
+      }
+      return NextResponse.json({ ok: true });
+    }
 
     // Pareamento aberto: consulta o Console; confirmado, a chave fica cifrada e a instalação segue.
     const ativo = pareamentoAtivo(PINFY_STACK_CHAVE);

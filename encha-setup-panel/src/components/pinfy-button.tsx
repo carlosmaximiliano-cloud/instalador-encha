@@ -19,7 +19,7 @@ export function PinfyButton({ stackId }: { stackId: string }) {
   const [pareamento, setPareamento] = useState<Pareamento | null>(null);
   const [erro, setErro] = useState("");
   const [ocupado, setOcupado] = useState(false);
-  const [resultado, setResultado] = useState<"" | "ok" | "de-novo">("");
+  const [resultado, setResultado] = useState<"" | "ok" | "de-novo" | "desinstalado">("");
   const [aguardando, setAguardando] = useState(false);
 
   useEffect(() => {
@@ -47,7 +47,7 @@ export function PinfyButton({ stackId }: { stackId: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [aberto, stackId]);
 
-  async function enviar(acao: "parear" | "instalar") {
+  async function enviar(acao: "parear" | "instalar" | "desinstalar") {
     if (!csrf || ocupado) return;
     setOcupado(true);
     setErro("");
@@ -71,7 +71,7 @@ export function PinfyButton({ stackId }: { stackId: string }) {
         setErro(j?.message ?? (j?.estado ? t.pairingFailed : t.genericError));
         return;
       }
-      setResultado(j?.reinstalacao ? "de-novo" : "ok");
+      setResultado(acao === "desinstalar" ? "desinstalado" : j?.reinstalacao ? "de-novo" : "ok");
     } catch {
       setErro(t.networkError);
     } finally {
@@ -101,7 +101,22 @@ export function PinfyButton({ stackId }: { stackId: string }) {
             </div>
           )}
 
-          {estado?.instalado && !resultado && <div className="rounded-md bg-success-soft px-3 py-2 text-sm">{t.installed}</div>}
+          {estado?.instalado && !resultado && (
+            <div className="space-y-3 text-sm">
+              <div className="rounded-md bg-success-soft px-3 py-2">{t.installed}</div>
+              <div className="text-xs opacity-80">{t.keepsData}</div>
+              <Button variant="secondary" disabled={ocupado} onClick={() => enviar("desinstalar")}>
+                {ocupado ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin mr-2" />
+                    {t.uninstalling}
+                  </>
+                ) : (
+                  t.uninstall
+                )}
+              </Button>
+            </div>
+          )}
 
           {estado && !estado.instalado && !resultado && (
             <div className="space-y-3 text-sm">
@@ -139,7 +154,7 @@ export function PinfyButton({ stackId }: { stackId: string }) {
             </div>
           )}
 
-          {resultado && <div className="rounded-md bg-success-soft px-3 py-2 text-sm">{resultado === "de-novo" ? t.doneAgain : t.done}</div>}
+          {resultado && <div className="rounded-md bg-success-soft px-3 py-2 text-sm">{resultado === "desinstalado" ? t.uninstalled : resultado === "de-novo" ? t.doneAgain : t.done}</div>}
           {erro && <div className="rounded-md bg-destructive-soft text-destructive px-3 py-2 text-xs">{erro}</div>}
           <div className="flex justify-end">
             <Button variant="secondary" disabled={ocupado} onClick={() => setAberto(false)}>

@@ -218,10 +218,14 @@ export async function diagnosticarSincronizacao(token: string): Promise<Diagnost
 export const STACK_TRACKER = "encha_tracker";
 const SVC_TRACKER_APP = "encha_tracker_app";
 const SVC_TRACKER_UPDATER = "encha_tracker_updater";
+const SVC_TRACKER_PINFY = "encha_tracker_pinfy"; // plugin WhatsApp (Ciclo 119 F4.3), opcional
 
 /** Imagens do Tracker: conta do produto no GHCR, tag de versão, digest opcional. */
 const RE_IMG_TRACKER = /^ghcr\.io\/cheiodecoisa\/(encha-tracker|tracker-updater):(\d+\.\d+\.\d+|beta-[0-9a-f]{12})(@sha256:[0-9a-f]{64})?$/;
 export const ehImgTracker = (ref: string): boolean => RE_IMG_TRACKER.test(ref);
+/** Imagem do Pinfy: conta própria dele no GHCR, tag de versão, digest opcional. */
+const RE_IMG_PINFY = /^ghcr\.io\/c4rl31r4\/zap-api:\d+\.\d+\.\d+(@sha256:[0-9a-f]{64})?$/;
+export const ehImgPinfy = (ref: string): boolean => RE_IMG_PINFY.test(ref);
 
 /** A referência que o arquivo deve ter para o app: o spec ao vivo, ou a `imagem_atual` do updater (com digest) quando é a mesma repo:tag e o spec ainda não tem digest. */
 export function refDoAppTracker(specApp: string, imagemAtual?: string): string {
@@ -229,14 +233,22 @@ export function refDoAppTracker(specApp: string, imagemAtual?: string): string {
   return specApp;
 }
 
-export type MudancaTracker = { servico: "encha_tracker_app" | "encha_tracker_updater"; de: string; para: string };
+export type MudancaTracker = { servico: "encha_tracker_app" | "encha_tracker_updater" | "encha_tracker_pinfy"; de: string; para: string };
 export type PatchTracker = { compose: string; mudancas: MudancaTracker[]; nadaAFazer: boolean };
 
-/** Troca só as duas linhas `image:` do Tracker (exatamente uma de cada); o resto do arquivo fica byte a byte. */
-export function aplicarPatchTracker(compose: string, app: string, updater: string): PatchTracker {
+/**
+ * Troca só as duas linhas `image:` do Tracker (exatamente uma de cada); o resto do arquivo fica byte a byte.
+ * `pinfy` (F4.3): com o serviço vivo, troca também a linha `image:` do bloco `pinfy:` e nada mais dele;
+ * sem ele (undefined), o Pinfy do arquivo nem é olhado — o comportamento é o de antes do plugin.
+ */
+export function aplicarPatchTracker(compose: string, app: string, updater: string, pinfy?: string): PatchTracker {
   const mudancas: MudancaTracker[] = [];
   const vistos = { app: 0, updater: 0 };
   const novo = compose.replace(/^([ \t]+image:[ \t]*)(\S+)([ \t]*)$/gm, (linha, pre: string, ref: string, pos: string) => {
+    if (pinfy !== undefined && ehImgPinfy(ref)) {
+      if (pinfy !== ref) mudancas.push({ servico: "encha_tracker_pinfy", de: ref, para: pinfy });
+      return `${pre}${pinfy}${pos}`;
+    }
     if (!ehImgTracker(ref)) return linha;
     const ehApp = ref.includes("/encha-tracker:");
     vistos[ehApp ? "app" : "updater"]++;
@@ -250,13 +262,17 @@ export function aplicarPatchTracker(compose: string, app: string, updater: strin
   return { compose: novo, mudancas, nadaAFazer: mudancas.length === 0 };
 }
 
-type FotoTracker = { app: { indice: number; imagem: string }; updater: { indice: number; imagem: string } };
+type FotoServico = { indice: number; imagem: string };
+type FotoTracker = { app: FotoServico; updater: FotoServico; pinfy?: FotoServico };
 
 async function lerServicosTracker(token: string, endpointId: number): Promise<FotoTracker> {
   const foto = {} as FotoTracker;
-  for (const [chave, nome] of [["app", SVC_TRACKER_APP], ["updater", SVC_TRACKER_UPDATER]] as const) {
+  for (const [chave, nome] of [["app", SVC_TRACKER_APP], ["updater", SVC_TRACKER_UPDATER], ["pinfy", SVC_TRACKER_PINFY]] as const) {
     const svc: DockerServiceFull | null = await getServiceExact(token, endpointId, nome);
-    if (!svc) throw new FixarVersoesError("stack_nao_instalada");
+    if (!svc) {
+      if (chave === "pinfy") continue; // plugin não instalado: nada a acompanhar
+      throw new FixarVersoesError("stack_nao_instalada");
+    }
     const estado = svc.UpdateStatus?.State;
     if (estado && !["completed", "rollback_completed"].includes(estado)) throw new FixarVersoesError("nao_convergida", `${nome}: ${estado}`);
     const imagem = svc.Spec.TaskTemplate?.ContainerSpec?.Image ?? "";
@@ -312,9 +328,11 @@ export async function sincronizarStackTracker(input: {
     const specApp = foto.app.imagem;
     const specUpd = foto.updater.imagem;
     if (!ehImgTracker(specApp) || !ehImgTracker(specUpd)) throw new FixarVersoesError("imagens_invalidas");
+    const specPinfy = foto.pinfy?.imagem;
+    if (specPinfy !== undefined && !ehImgPinfy(specPinfy)) throw new FixarVersoesError("imagens_invalidas");
 
     // 1ª passada, só com o spec ao vivo: decide se há o que fazer antes de gastar um job de leitura.
-    const previa = aplicarPatchTracker(composeAtual, specApp, specUpd);
+    const previa = aplicarPatchTracker(composeAtual, specApp, specUpd, specPinfy);
     if (previa.nadaAFazer || (modo === "auto" && !diferemRepoTag(previa.mudancas))) {
       registrarResultado(STACK_TRACKER, "sincronizada", null);
       return { aplicada: false, mudancas: previa.mudancas, estado: "ok" };
@@ -340,11 +358,11 @@ export async function sincronizarStackTracker(input: {
 
     // Reconfere os dois serviços logo antes de gravar: qualquer mudança aborta.
     const depois = await lerServicosTracker(token, endpointId);
-    for (const k of ["app", "updater"] as const) {
-      if (depois[k].imagem !== foto[k].imagem || depois[k].indice !== foto[k].indice) throw new FixarVersoesError("mudou_durante");
+    for (const k of ["app", "updater", "pinfy"] as const) {
+      if (depois[k]?.imagem !== foto[k]?.imagem || depois[k]?.indice !== foto[k]?.indice) throw new FixarVersoesError("mudou_durante");
     }
 
-    const patch = aplicarPatchTracker(composeAtual, refDoAppTracker(specApp, leitura.estado?.imagem_atual), specUpd);
+    const patch = aplicarPatchTracker(composeAtual, refDoAppTracker(specApp, leitura.estado?.imagem_atual), specUpd, specPinfy);
     await renovarLease();
     try {
       await gravarComposeEmDisco(token, endpointId, stack, composeAtual, patch.compose, () => getStackFile(token, stack.Id));
