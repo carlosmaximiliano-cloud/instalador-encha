@@ -143,7 +143,7 @@ export type PairStartResult = {
 // customer se o telefone acabar sendo desconhecido, mas nunca são exigidos.
 export async function pairStart(
   consoleBaseUrl: string,
-  params: { fingerprint: string; versaoApp: string; edicao: string; nomeInstalacao?: string; emailInstalacao?: string }
+  params: { fingerprint: string; versaoApp: string; edicao: string; nomeInstalacao?: string; emailInstalacao?: string; produto?: "pinfy" }
 ): Promise<PairStartResult> {
   const body: Record<string, unknown> = {
     fingerprint: params.fingerprint,
@@ -154,6 +154,8 @@ export async function pairStart(
   };
   if (params.nomeInstalacao) body.nome_instalacao = params.nomeInstalacao;
   if (params.emailInstalacao) body.email_instalacao = params.emailInstalacao;
+  // Ciclo 119 F4.2: pareamento do Pinfy avulso. Ausente = o corpo de sempre, byte a byte.
+  if (params.produto) body.produto = params.produto;
 
   const json = await postConsole(consoleBaseUrl, "/api/v1/licenses/pair/start", body);
   const sessionId = str(json, "session_id");

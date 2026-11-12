@@ -1,0 +1,102 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+
+const m = vi.hoisted(() => ({
+  auth: vi.fn(),
+  csrf: vi.fn(),
+  origem: vi.fn(),
+  locale: vi.fn(),
+  discover: vi.fn(),
+  getServiceExact: vi.fn(),
+  instalar: vi.fn(),
+  deps: vi.fn(),
+  guardado: vi.fn(),
+  ativo: vi.fn(),
+}));
+
+vi.mock("@/lib/auth/require-token", () => ({ requireSessionToken: m.auth }));
+vi.mock("@/lib/csrf", () => ({ verifyCsrf: m.csrf, verifyOrigin: m.origem, getClientIp: () => "1.2.3.4" }));
+vi.mock("@/lib/locale", () => ({ resolveLocale: m.locale }));
+vi.mock("@/lib/portainer", () => ({ discoverContext: m.discover, getServiceExact: m.getServiceExact }));
+vi.mock("@/lib/pairing-store", () => ({
+  getOrCreateMachineId: vi.fn(),
+  pareamentoAtivo: m.ativo,
+  criarPareamento: vi.fn(),
+  confirmarPareamento: vi.fn(),
+  consumirPareamento: vi.fn(),
+  falharPareamento: vi.fn(),
+}));
+vi.mock("@/lib/license-pairing", () => ({ pairStart: vi.fn(), pairPoll: vi.fn(), PairingError: class extends Error {} }));
+vi.mock("@/lib/pinfy-instalacao", () => ({ criarDepsReais: m.deps, instalarPinfy: m.instalar, lerGuardadoReal: m.guardado }));
+vi.mock("@/lib/audit", () => ({ logAudit: vi.fn() }));
+vi.mock("@/lib/security/rate-limit", () => ({ checkRateLimit: () => ({ allowed: true, resetMs: 0 }) }));
+
+import { GET, POST } from "./route";
+
+const ctx = (id: string) => ({ params: Promise.resolve({ id }) });
+const post = (corpo: unknown) =>
+  new NextRequest("http://localhost/api/stacks/encha-tracker/pinfy", { method: "POST", body: JSON.stringify(corpo), headers: { "content-type": "application/json" } });
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  m.auth.mockResolvedValue({ session: { user: "admin" }, token: "jwt" });
+  m.csrf.mockResolvedValue(true);
+  m.origem.mockReturnValue(true);
+  m.locale.mockResolvedValue("pt");
+  m.discover.mockResolvedValue({ endpointId: 1 });
+  m.getServiceExact.mockResolvedValue(null);
+  m.guardado.mockReturnValue(null);
+  m.ativo.mockReturnValue(null);
+  m.deps.mockReturnValue({});
+});
+
+describe("rota /api/stacks/[id]/pinfy", () => {
+  it("sem sessão = 401, sem tocar em nada", async () => {
+    m.auth.mockResolvedValue(null);
+    expect((await GET(new NextRequest("http://localhost/x"), ctx("encha-tracker"))).status).toBe(401);
+    expect((await POST(post({ acao: "instalar" }), ctx("encha-tracker"))).status).toBe(401);
+    expect(m.instalar).not.toHaveBeenCalled();
+  });
+
+  it("id diferente de encha-tracker = 404, em GET e POST", async () => {
+    expect((await GET(new NextRequest("http://localhost/x"), ctx("enchat"))).status).toBe(404);
+    expect((await POST(post({ acao: "instalar" }), ctx("enchat"))).status).toBe(404);
+    expect(m.instalar).not.toHaveBeenCalled();
+  });
+
+  it("origem ou CSRF inválidos = 403 antes de qualquer coisa", async () => {
+    m.origem.mockReturnValue(false);
+    expect((await POST(post({ acao: "instalar" }), ctx("encha-tracker"))).status).toBe(403);
+    m.origem.mockReturnValue(true);
+    m.csrf.mockResolvedValue(false);
+    expect((await POST(post({ acao: "instalar" }), ctx("encha-tracker"))).status).toBe(403);
+    expect(m.instalar).not.toHaveBeenCalled();
+  });
+
+  it("recusa vira 409 com mensagem traduzida e sem segredo; en/es/pt, fora disso cai no pt", async () => {
+    m.instalar.mockResolvedValue({ ok: false, motivo: "licenca_invalida", detalhe: "revoked" });
+    const pt = await (await POST(post({ acao: "instalar" }), ctx("encha-tracker"))).json();
+    expect(pt.error).toBe("licenca_invalida");
+    m.locale.mockResolvedValue("en");
+    const en = await (await POST(post({ acao: "instalar" }), ctx("encha-tracker"))).json();
+    expect(en.message).toMatch(/license/i);
+    m.locale.mockResolvedValue("fr");
+    const fr = await (await POST(post({ acao: "instalar" }), ctx("encha-tracker"))).json();
+    expect(fr.message).toBe(pt.message);
+  });
+
+  it("GET devolve só o estado: instalado e licença", async () => {
+    m.getServiceExact.mockResolvedValue({ ID: "x" });
+    m.guardado.mockReturnValue({ chave: "SEGREDO" });
+    const j = await (await GET(new NextRequest("http://localhost/x"), ctx("encha-tracker"))).json();
+    expect(j).toEqual({ instalado: true, licenca: "guardada" });
+    expect(JSON.stringify(j)).not.toContain("SEGREDO");
+  });
+
+  it("instalação concluída = 200 ok", async () => {
+    m.instalar.mockResolvedValue({ ok: true, imagem: "x", reinstalacao: false });
+    const r = await POST(post({ acao: "instalar" }), ctx("encha-tracker"));
+    expect(r.status).toBe(200);
+    expect(await r.json()).toEqual({ ok: true, reinstalacao: false });
+  });
+});

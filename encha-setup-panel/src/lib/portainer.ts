@@ -498,12 +498,16 @@ export type ServiceSpec = {
 export async function createService(
   token: string,
   endpointId: number,
-  spec: ServiceSpec
+  spec: ServiceSpec,
+  // X-Registry-Auth ({"registryId":N} em base64) — o proxy do Portainer troca pela credencial do
+  // registro cadastrado. Ausente = comportamento de sempre.
+  headers?: Record<string, string>
 ): Promise<{ ID: string }> {
   return call<{ ID: string }>(`/api/endpoints/${endpointId}/docker/services/create`, {
     method: "POST",
     token,
     body: spec,
+    ...(headers ? { headers } : {}),
   });
 }
 
