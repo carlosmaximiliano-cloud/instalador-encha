@@ -63,6 +63,11 @@ const RECUSAS: Record<MotivoRecusa, Record<Locale, string>> = {
     en: "Could not reach the EnchaT Console. Try again shortly.",
     es: "No fue posible contactar con el Console EnchaT. Inténtelo de nuevo en unos instantes.",
   },
+  servico_ja_existe: {
+    pt: "O WhatsApp já está instalado e rodando nesta VPS. Nada foi alterado.",
+    en: "WhatsApp is already installed and running on this VPS. Nothing was changed.",
+    es: "WhatsApp ya está instalado y funcionando en esta VPS. No se cambió nada.",
+  },
   dado_existente_sem_guardado: {
     pt: "Já existe uma instalação do WhatsApp nesta VPS e as chaves dela não foram encontradas. Nada foi alterado; fale com o suporte.",
     en: "A WhatsApp installation already exists on this VPS and its keys were not found. Nothing was changed; contact support.",

@@ -86,6 +86,7 @@ const CONSOLE_BASE_URL = "https://console.enchat.pro";
 export type MotivoRecusa =
   | "app_antigo" // tag do app ilegível ou menor que a mínima
   | "rede_interna_ausente" // a rede interna do Tracker não existe, não está no app vivo ou não deu para verificar
+  | "servico_ja_existe" // o serviço encha_tracker_pinfy já está vivo: instalar por cima não é deste passo (nada é escrito)
   | "machine_id_legado" // há stack_secrets da chave sem machine id
   | "sem_chave" // nenhuma chave guardada nem pareamento confirmado
   | "licenca_invalida" // pinfy/check respondeu valida:false (detalhe = reason)
@@ -143,6 +144,8 @@ export type PinfyDeps = {
      */
     redeInterna: () => Promise<string | null>;
     sinaisDeDado: () => Promise<SinaisDeDado>;
+    /** O serviço `encha_tracker_pinfy` existe agora? "nao_verificado" quando a consulta falha. */
+    servicoVivo: () => Promise<boolean | "nao_verificado">;
     garantirRegistro: (cred: { username: string; token: string }) => Promise<number>;
     pull: (imagem: string, registryId: number) => Promise<void>;
     criarSegredos: (specs: DockerSecretSpec[]) => Promise<void>;
@@ -211,6 +214,16 @@ export async function instalarPinfy(deps: PinfyDeps): Promise<ResultadoInstalaca
   const chave = guardadoAntes?.chave || deps.pareamento.chave();
   if (!chave) return recusa("sem_chave");
 
+  // 3b. reinstalação com o serviço pinfy vivo (instalação anterior, outra aba, POST direto): recusa ANTES de
+  // qualquer escrita. Só o que ESTA rodada criou pode ser desfeito: o desfazer só remove o serviço se aqui (ou
+  // nos sinais do passo 5, sem guardado) ficou provado que ele não existia.
+  let servicoAusenteConferido = false;
+  if (guardadoAntes) {
+    const vivo = await deps.portainer.servicoVivo().catch((): "nao_verificado" => "nao_verificado");
+    if (vivo === true) return recusa("servico_ja_existe");
+    servicoAusenteConferido = vivo === false;
+  }
+
   // 4. licença: valida:true ou nada é escrito.
   let check: { valida: boolean; reason?: string };
   try {
@@ -226,6 +239,7 @@ export async function instalarPinfy(deps: PinfyDeps): Promise<ResultadoInstalaca
       (): SinaisDeDado => ({ servico: "nao_verificado", segredo: "nao_verificado", arquivo: "nao_verificado", envs: "nao_verificado" })
     );
     if (Object.values(sinais).some((s) => s !== false)) return recusa("dado_existente_sem_guardado");
+    servicoAusenteConferido = true; // sinais.servico === false
   }
 
   // 6. release publicada (imagem vem do Console, contra a lista fechada de repositórios).
@@ -312,7 +326,8 @@ export async function instalarPinfy(deps: PinfyDeps): Promise<ResultadoInstalaca
   try {
     await deps.portainer.criarServico({ imagem, registryId, machineId: maquina.machineId, segredos: specs, redeId, aliases: PINFY_ALIASES_REDE });
   } catch {
-    await deps.portainer.removerServico().catch(() => {});
+    // 409 (nome em uso) ou qualquer falha: só remove o serviço se a conferência prévia provou que ele não existia.
+    if (servicoAusenteConferido) await deps.portainer.removerServico().catch(() => {});
     await desfazerArquivo();
     await desfazerSegredos();
     return recusa("falha_servico");
@@ -325,6 +340,7 @@ export async function instalarPinfy(deps: PinfyDeps): Promise<ResultadoInstalaca
   } catch {
     await deps.portainer.desligarUpdater().catch(() => {});
     await deps.portainer.desligarApp().catch(() => {});
+    // aqui o serviço é desta rodada (criarServico acabou de dar certo)
     await deps.portainer.removerServico().catch(() => {});
     await desfazerArquivo();
     await desfazerSegredos();
@@ -513,6 +529,13 @@ export function criarDepsReais(ctx: { token: string; endpointId: number; user: s
         if (!rede || !app) return null;
         const doApp = app.Spec.TaskTemplate?.Networks ?? [];
         return doApp.some((n) => n.Target === rede.Id) ? rede.Id : null;
+      },
+      servicoVivo: async () => {
+        try {
+          return (await getServiceExact(token, endpointId, PINFY_SERVICO_SWARM)) !== null;
+        } catch {
+          return "nao_verificado";
+        }
       },
       sinaisDeDado: async () => {
         const seguro = async <T>(f: () => Promise<T>, ler: (v: T) => boolean): Promise<SinalDado> => {

@@ -56,9 +56,9 @@ const CHAVE = "CHAVE-PINFY-DE-TESTE";
 const APP_NOVO = `ghcr.io/cheiodecoisa/encha-tracker:${PINFY_VERSAO_MINIMA_APP}`;
 const SEM_SINAIS: SinaisDeDado = { servico: false, segredo: false, arquivo: false, envs: false };
 
-function montar(over: Partial<{ app: string | null; valida: boolean; reason: string; release: "ok" | "nula" | "erro"; checkErro: boolean; rede: "ok" | "ausente" | "erro"; arquivoIlegivel: boolean; arquivoErro: boolean; integracaoErro: boolean; legacy: boolean; sinais: SinaisDeDado; pullErro: boolean; segredosErro: boolean; servicoErro: boolean; chaveDoPareamento: string | null }> = {}, mundo?: Mundo) {
+function montar(over: Partial<{ app: string | null; valida: boolean; reason: string; release: "ok" | "nula" | "erro"; checkErro: boolean; rede: "ok" | "ausente" | "erro"; arquivoIlegivel: boolean; arquivoErro: boolean; integracaoErro: boolean; legacy: boolean; sinais: SinaisDeDado; pullErro: boolean; segredosErro: boolean; servicoErro: boolean; servicoVivoErro: boolean; chaveDoPareamento: string | null }> = {}, mundo?: Mundo) {
   const m: Mundo = mundo ?? { chamadas: [], maquinaGravada: null, guardado: null, segredosCriados: [], servicoCriado: false, registroUsado: null, pulls: [], sementes: 0, arquivo: renderDesligado(), app: { ligado: false }, updater: { ligado: false }, segredosDocker: [], servicoArgs: null };
-  const o = { app: APP_NOVO, valida: true, reason: "ok", release: "ok", checkErro: false, rede: "ok", arquivoIlegivel: false, arquivoErro: false, integracaoErro: false, legacy: false, sinais: SEM_SINAIS, pullErro: false, segredosErro: false, servicoErro: false, chaveDoPareamento: CHAVE, ...over } as const;
+  const o = { app: APP_NOVO, valida: true, reason: "ok", release: "ok", checkErro: false, rede: "ok", arquivoIlegivel: false, arquivoErro: false, integracaoErro: false, legacy: false, sinais: SEM_SINAIS, pullErro: false, segredosErro: false, servicoErro: false, servicoVivoErro: false, chaveDoPareamento: CHAVE, ...over } as const;
   const reg = (c: string) => m.chamadas.push(c);
   const deps: PinfyDeps = {
     agora: () => 1_758_900_000_000,
@@ -120,6 +120,7 @@ function montar(over: Partial<{ app: string | null; valida: boolean; reason: str
         return o.rede === "ok" ? "id-da-rede-interna" : null;
       },
       sinaisDeDado: async () => (reg("portainer.sinais"), o.sinais),
+      servicoVivo: async () => (reg("servico.vivo"), o.servicoVivoErro ? "nao_verificado" : m.servicoCriado),
       garantirRegistro: async () => {
         reg("registro.garantir");
         m.registroUsado = { nome: PINFY_REGISTRY_NOME, url: PINFY_REGISTRY_URL };
@@ -141,6 +142,7 @@ function montar(over: Partial<{ app: string | null; valida: boolean; reason: str
         reg("servico.criar");
         m.servicoArgs = { redeId: a.redeId, aliases: a.aliases };
         if (o.servicoErro) throw new Error("falhou");
+        if (m.servicoCriado) throw new Error("409 nome em uso"); // como o createService real: nunca sobrescreve
         m.servicoCriado = true;
       },
       removerServico: async () => (reg("servico.remover"), (m.servicoCriado = false), undefined),
@@ -250,6 +252,7 @@ describe("instalarPinfy — dado existente sem guardado", () => {
     const primeira = montar();
     await instalarPinfy(primeira.deps);
     primeira.m.chamadas.length = 0;
+    primeira.m.servicoCriado = false; // serviço removido (desinstalar): o guardado fica
     const segunda = montar({ sinais: { ...SEM_SINAIS, servico: true } }, primeira.m);
     expect(await instalarPinfy(segunda.deps)).toMatchObject({ ok: true });
     expect(segunda.m.chamadas).not.toContain("portainer.sinais");
@@ -309,6 +312,41 @@ describe("instalarPinfy — falha no meio desfaz o que o passo criou", () => {
     expect(m.servicoCriado).toBe(false);
     expect(m.guardado).not.toBeNull();
     expect(m.chamadas.filter((c) => c === "servico.remover")).toHaveLength(1);
+  });
+
+  it("serviço pinfy vivo com guardado: recusa antes de escrever e o serviço alheio segue vivo", async () => {
+    const a = montar();
+    await instalarPinfy(a.deps);
+    expect(a.m.servicoCriado).toBe(true);
+    const guardadoAntes = a.m.guardado;
+    const arquivoAntes = a.m.arquivo;
+    a.m.chamadas.length = 0;
+    const b = montar({}, a.m);
+    expect(await instalarPinfy(b.deps)).toEqual({ ok: false, motivo: "servico_ja_existe" });
+    expect(semEscrita(b.m)).toEqual([]);
+    expect(b.m.chamadas).not.toContain("servico.remover");
+    expect(b.m.chamadas).not.toContain("segredos.remover");
+    expect(b.m.servicoCriado).toBe(true);
+    expect(b.m.guardado).toBe(guardadoAntes);
+    expect(b.m.arquivo).toBe(arquivoAntes);
+  });
+
+  it("409 do createService (corrida) não remove o serviço alheio: serviço não verificado antes -> desfaz sem remover", async () => {
+    const a = montar();
+    await instalarPinfy(a.deps);
+    a.m.chamadas.length = 0;
+    const b = montar({ servicoVivoErro: true }, a.m);
+    expect(await instalarPinfy(b.deps)).toEqual({ ok: false, motivo: "falha_servico" });
+    expect(b.m.chamadas).toContain("servico.criar");
+    expect(b.m.chamadas).not.toContain("servico.remover");
+    expect(b.m.servicoCriado).toBe(true);
+    expect(b.m.arquivo).toBe(a.m.arquivo);
+  });
+
+  it("falha do createService com a ausência conferida desfaz o que a rodada criou (remove o serviço)", async () => {
+    const { deps, m } = montar({ servicoErro: true });
+    expect(await instalarPinfy(deps)).toEqual({ ok: false, motivo: "falha_servico" });
+    expect(m.chamadas).toContain("servico.remover");
   });
 
   it("instalar duas vezes seguidas não duplica o guardado nem gera segredo novo", async () => {
