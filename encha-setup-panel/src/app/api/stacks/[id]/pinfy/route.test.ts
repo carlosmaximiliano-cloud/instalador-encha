@@ -13,6 +13,9 @@ const m = vi.hoisted(() => ({
   deps: vi.fn(),
   guardado: vi.fn(),
   ativo: vi.fn(),
+  disponibilidade: vi.fn(),
+  pairStart: vi.fn(),
+  machineId: vi.fn(),
 }));
 
 vi.mock("@/lib/auth/require-token", () => ({ requireSessionToken: m.auth }));
@@ -20,15 +23,22 @@ vi.mock("@/lib/csrf", () => ({ verifyCsrf: m.csrf, verifyOrigin: m.origem, getCl
 vi.mock("@/lib/locale", () => ({ resolveLocale: m.locale }));
 vi.mock("@/lib/portainer", () => ({ discoverContext: m.discover, getServiceExact: m.getServiceExact }));
 vi.mock("@/lib/pairing-store", () => ({
-  getOrCreateMachineId: vi.fn(),
+  getOrCreateMachineId: m.machineId,
   pareamentoAtivo: m.ativo,
   criarPareamento: vi.fn(),
   confirmarPareamento: vi.fn(),
   consumirPareamento: vi.fn(),
   falharPareamento: vi.fn(),
 }));
-vi.mock("@/lib/license-pairing", () => ({ pairStart: vi.fn(), pairPoll: vi.fn(), PairingError: class extends Error {} }));
-vi.mock("@/lib/pinfy-instalacao", () => ({ criarDepsReais: m.deps, instalarPinfy: m.instalar, desinstalarPinfy: m.desinstalar, lerGuardadoReal: m.guardado }));
+vi.mock("@/lib/license-pairing", () => ({ pairStart: m.pairStart, pairPoll: vi.fn(), PairingError: class extends Error {} }));
+vi.mock("@/lib/pinfy-instalacao", () => ({
+  criarDepsReais: m.deps,
+  criarDepsDisponibilidade: vi.fn(() => ({})),
+  disponibilidadePinfy: m.disponibilidade,
+  instalarPinfy: m.instalar,
+  desinstalarPinfy: m.desinstalar,
+  lerGuardadoReal: m.guardado,
+}));
 vi.mock("@/lib/audit", () => ({ logAudit: vi.fn() }));
 vi.mock("@/lib/security/rate-limit", () => ({ checkRateLimit: () => ({ allowed: true, resetMs: 0 }) }));
 
@@ -49,6 +59,9 @@ beforeEach(() => {
   m.guardado.mockReturnValue(null);
   m.ativo.mockReturnValue(null);
   m.deps.mockReturnValue({});
+  m.disponibilidade.mockResolvedValue({ disponivel: true });
+  m.machineId.mockReturnValue({ machineId: "mid", fingerprint: "fp", legacy: false });
+  m.pairStart.mockResolvedValue({ sessionId: "s", codigo: "PINFY-1", expiraEm: "2099-01-01T00:00:00Z" });
 });
 
 describe("rota /api/stacks/[id]/pinfy", () => {
@@ -90,8 +103,44 @@ describe("rota /api/stacks/[id]/pinfy", () => {
     m.getServiceExact.mockResolvedValue({ ID: "x" });
     m.guardado.mockReturnValue({ chave: "SEGREDO" });
     const j = await (await GET(new NextRequest("http://localhost/x"), ctx("encha-tracker"))).json();
-    expect(j).toEqual({ instalado: true, licenca: "guardada" });
+    expect(j).toEqual({ instalado: true, licenca: "guardada", disponivel: true });
     expect(JSON.stringify(j)).not.toContain("SEGREDO");
+    // instalado: o botão existe para desinstalar, sem consultar o Console
+    expect(m.disponibilidade).not.toHaveBeenCalled();
+  });
+
+  it("GET sem o plugin disponível diz disponivel:false com o motivo (o card não mostra o botão)", async () => {
+    for (const motivo of ["app_antigo", "sem_release", "console_indisponivel"] as const) {
+      m.disponibilidade.mockResolvedValue({ disponivel: false, motivo });
+      const j = await (await GET(new NextRequest("http://localhost/x"), ctx("encha-tracker"))).json();
+      expect(j.instalado).toBe(false);
+      expect(j.disponivel).toBe(false);
+      expect(j.motivo).toBe(motivo);
+    }
+    m.disponibilidade.mockResolvedValue({ disponivel: true });
+    const j = await (await GET(new NextRequest("http://localhost/x"), ctx("encha-tracker"))).json();
+    expect(j.disponivel).toBe(true);
+    expect(j.motivo).toBeUndefined();
+  });
+
+  it("parear sem o plugin disponível = 409 e nenhum pareamento aberto no Console nem machine id cunhado", async () => {
+    for (const motivo of ["app_antigo", "sem_release", "console_indisponivel"] as const) {
+      m.disponibilidade.mockResolvedValue({ disponivel: false, motivo });
+      const r = await POST(post({ acao: "parear" }), ctx("encha-tracker"));
+      expect(r.status).toBe(409);
+      const j = await r.json();
+      expect(j.error).toBe(motivo);
+      expect(j.message.length).toBeGreaterThan(0);
+    }
+    expect(m.pairStart).not.toHaveBeenCalled();
+    expect(m.machineId).not.toHaveBeenCalled();
+  });
+
+  it("parear com o plugin disponível abre o pareamento do produto pinfy", async () => {
+    const r = await POST(post({ acao: "parear" }), ctx("encha-tracker"));
+    expect(r.status).toBe(200);
+    expect(m.pairStart).toHaveBeenCalledTimes(1);
+    expect(m.pairStart.mock.calls[0][1]).toMatchObject({ produto: "pinfy" });
   });
 
   it("instalação concluída = 200 ok", async () => {

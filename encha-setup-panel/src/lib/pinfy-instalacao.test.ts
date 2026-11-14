@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { fingerprintEnchat } from "./enchat-fingerprint";
 import { enchaTracker } from "./stacks/encha-tracker";
 import { aplicarPatchTracker } from "./sincronizar-stack";
-import { appEntendePinfy, desinstalarPinfy, instalarPinfy, type Guardado, type PinfyDeps, type SinaisDeDado } from "./pinfy-instalacao";
+import { appEntendePinfy, desinstalarPinfy, disponibilidadePinfy, instalarPinfy, type Guardado, type PinfyDeps, type SinaisDeDado } from "./pinfy-instalacao";
+import { versaoEntendePinfy } from "./stacks/encha-tracker-pinfy";
 import {
   BASES_SEGREDOS_PINFY,
   PINFY_HOSTNAME,
@@ -500,3 +501,44 @@ describe("instalarPinfy — nenhum segredo vaza", () => {
     }
   });
 });
+
+describe("disponibilidade do plugin (o card só mostra o botão com ela)", () => {
+  const novo = async () => APP_NOVO;
+  it("Tracker que não entende o plugin: indisponível, sem nem consultar o Console", async () => {
+    const releasePublicada = vi.fn(async () => true);
+    for (const imagem of ["ghcr.io/cheiodecoisa/encha-tracker:1.4.9", null]) {
+      expect(await disponibilidadePinfy({ app: { imagem: async () => imagem }, releasePublicada })).toEqual({ disponivel: false, motivo: "app_antigo" });
+    }
+    expect(await disponibilidadePinfy({ app: { imagem: async () => Promise.reject(new Error("portainer")) }, releasePublicada })).toEqual({ disponivel: false, motivo: "app_antigo" });
+    expect(releasePublicada).not.toHaveBeenCalled();
+  });
+  it("sem release publicada no Console: indisponível", async () => {
+    expect(await disponibilidadePinfy({ app: { imagem: novo }, releasePublicada: async () => false })).toEqual({ disponivel: false, motivo: "sem_release" });
+  });
+  it("Console fora do ar fecha: indisponível", async () => {
+    expect(await disponibilidadePinfy({ app: { imagem: novo }, releasePublicada: async () => Promise.reject(new Error("rede")) })).toEqual({ disponivel: false, motivo: "console_indisponivel" });
+  });
+  it("Tracker que entende o plugin e release publicada: disponível", async () => {
+    expect(await disponibilidadePinfy({ app: { imagem: novo }, releasePublicada: async () => true })).toEqual({ disponivel: true });
+  });
+});
+
+describe("versão mínima do Tracker por linha de versão", () => {
+  const porLinha = { "1.4": "1.4.5", "1.5": "1.5.91" };
+  it("cada linha tem o seu mínimo: a beta antiga não passa pelo mínimo da estável", () => {
+    expect(versaoEntendePinfy("1.4.5", porLinha, "1.6.0")).toBe(true);
+    expect(versaoEntendePinfy("1.4.4", porLinha, "1.6.0")).toBe(false);
+    expect(versaoEntendePinfy("1.5.90", porLinha, "1.6.0")).toBe(false); // maior que 1.4.5, mas é beta sem o plugin
+    expect(versaoEntendePinfy("1.5.91", porLinha, "1.6.0")).toBe(true);
+  });
+  it("linha fora do mapa usa o mínimo geral; versão ilegível nunca passa", () => {
+    expect(versaoEntendePinfy("1.6.0", porLinha, "1.6.0")).toBe(true);
+    expect(versaoEntendePinfy("2.0.0", porLinha, "1.6.0")).toBe(true);
+    expect(versaoEntendePinfy("1.3.9", porLinha, "1.6.0")).toBe(false);
+    for (const ruim of ["", "latest", "v1.6.0", "1.6", "1.6.0-beta.1"]) expect(versaoEntendePinfy(ruim, porLinha, "1.6.0")).toBe(false);
+  });
+  it("como está publicado hoje, fechado: nenhum Tracker que existe passa", () => {
+    for (const v of ["1.4.3", "1.5.89", "1.9.9", "98.9.9"]) expect(versaoEntendePinfy(v)).toBe(false);
+  });
+});
+

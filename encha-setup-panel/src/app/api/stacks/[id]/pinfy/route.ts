@@ -6,7 +6,7 @@ import { checkRateLimit } from "@/lib/security/rate-limit";
 import { discoverContext, getServiceExact } from "@/lib/portainer";
 import { getOrCreateMachineId, pareamentoAtivo, criarPareamento, confirmarPareamento, consumirPareamento, falharPareamento } from "@/lib/pairing-store";
 import { pairStart, pairPoll, PairingError } from "@/lib/license-pairing";
-import { criarDepsReais, desinstalarPinfy, instalarPinfy, lerGuardadoReal, type MotivoRecusa } from "@/lib/pinfy-instalacao";
+import { criarDepsDisponibilidade, criarDepsReais, desinstalarPinfy, disponibilidadePinfy, instalarPinfy, lerGuardadoReal, type MotivoRecusa } from "@/lib/pinfy-instalacao";
 import { PINFY_HOSTNAME, PINFY_SERVICO_SWARM, PINFY_STACK_CHAVE } from "@/lib/stacks/encha-tracker-pinfy";
 import { logAudit } from "@/lib/audit";
 import { resolveLocale } from "@/lib/locale";
@@ -124,7 +124,22 @@ function msgMuitasTentativas(segundos: number, locale: Locale): string {
   return t[locale] ?? t.pt;
 }
 
-/** Estado do card: instalado e licença. Nunca devolve chave, fingerprint nem segredo. */
+// Recusa do pareamento quando o plugin não pode ser oferecido (o Tracker ainda não o entende, ou o Console
+// não publicou a release): nada de pareamento aberto no Console sem ter o que instalar.
+const INDISPONIVEL: Record<"app_antigo" | "sem_release" | "console_indisponivel", Record<Locale, string>> = {
+  app_antigo: RECUSAS.app_antigo,
+  sem_release: {
+    pt: "O WhatsApp ainda não está disponível para instalação.",
+    en: "WhatsApp is not available for installation yet.",
+    es: "WhatsApp aún no está disponible para su instalación.",
+  },
+  console_indisponivel: RECUSAS.console_indisponivel,
+};
+
+/**
+ * Estado do card: instalado, licença e se o plugin pode ser oferecido (`disponivel`). O card só mostra o
+ * botão com `instalado` ou `disponivel`. Nunca devolve chave, fingerprint nem segredo.
+ */
 export async function GET(_req: NextRequest, { params }: Ctx) {
   const locale = await resolveLocale();
   const auth = await requireSessionToken();
@@ -139,7 +154,10 @@ export async function GET(_req: NextRequest, { params }: Ctx) {
     const pareamento = pareamentoAtivo(PINFY_STACK_CHAVE);
     const licenca = guardado ? "guardada" : pareamento?.status === "confirmado" ? "pareada" : pareamento ? "aguardando" : "sem_chave";
     const mensagem = licenca === "sem_chave" ? RECUSAS.sem_chave[locale] ?? RECUSAS.sem_chave.pt : undefined;
-    return NextResponse.json({ instalado: svc !== null, licenca, ...(mensagem ? { mensagem } : {}) });
+    const instalado = svc !== null;
+    // Instalado: o botão existe para desinstalar, sem depender do Console. Senão, só com o plugin disponível.
+    const disp = instalado ? ({ disponivel: true } as const) : await disponibilidadePinfy(criarDepsDisponibilidade({ token: auth.token, endpointId }));
+    return NextResponse.json({ instalado, licenca, disponivel: disp.disponivel, ...(disp.disponivel ? {} : { motivo: disp.motivo }), ...(mensagem ? { mensagem } : {}) });
   } catch (e) {
     console.error(`[api/stacks/${id}/pinfy] falha consultando o estado:`, e instanceof Error ? e.name : "erro");
     return apiError(ERROS, "falha_consultar_portainer", locale, 502);
@@ -175,7 +193,15 @@ export async function POST(req: NextRequest, { params }: Ctx) {
   if (!parsed.success) return apiError(ERROS, "payload_invalido", locale, 400);
 
   try {
-    if (parsed.data.acao === "parear") return await parear(session.user, ip, locale);
+    if (parsed.data.acao === "parear") {
+      // Antes de falar com o Console: sem o plugin disponível não se abre pareamento (nem se cunha machine id).
+      const { endpointId } = await discoverContext(token);
+      const disp = await disponibilidadePinfy(criarDepsDisponibilidade({ token, endpointId }));
+      if (!disp.disponivel) {
+        return NextResponse.json({ ok: false, error: disp.motivo, message: INDISPONIVEL[disp.motivo][locale] ?? INDISPONIVEL[disp.motivo].pt }, { status: 409 });
+      }
+      return await parear(session.user, ip, locale);
+    }
 
     if (parsed.data.acao === "desinstalar") {
       const { endpointId } = await discoverContext(token);

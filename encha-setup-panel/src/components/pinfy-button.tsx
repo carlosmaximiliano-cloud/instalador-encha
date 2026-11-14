@@ -7,6 +7,7 @@ import { useDict } from "@/lib/i18n/use-dict";
 import { pinfyButtonText } from "./pinfy-button.i18n";
 
 type Estado = { instalado: boolean; licenca: string };
+type Oferta = "lendo" | "sim" | "nao";
 type Pareamento = { estado: string; codigo?: string | null; waLink?: string | null };
 
 // Só no card do encha-tracker. Nada de segredo, chave nem fingerprint passa por aqui: a rota devolve só
@@ -21,6 +22,20 @@ export function PinfyButton({ stackId }: { stackId: string }) {
   const [ocupado, setOcupado] = useState(false);
   const [resultado, setResultado] = useState<"" | "ok" | "de-novo" | "desinstalado">("");
   const [aguardando, setAguardando] = useState(false);
+  // O botão só existe quando há o que fazer: plugin instalado (desinstalar) ou disponível (instalar). O
+  // servidor decide (Tracker que entende o plugin e release publicada no Console); na dúvida, não aparece.
+  const [oferta, setOferta] = useState<Oferta>("lendo");
+
+  useEffect(() => {
+    let cancelado = false;
+    fetch(`/api/stacks/${stackId}/pinfy`, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => !cancelado && setOferta(j && (j.instalado === true || j.disponivel === true) ? "sim" : "nao"))
+      .catch(() => !cancelado && setOferta("nao"));
+    return () => {
+      cancelado = true;
+    };
+  }, [stackId]);
 
   useEffect(() => {
     if (!aberto) return;
@@ -80,6 +95,8 @@ export function PinfyButton({ stackId }: { stackId: string }) {
   }
 
   const precisaParear = estado?.licenca === "sem_chave";
+
+  if (oferta !== "sim") return null;
 
   return (
     <>

@@ -1,4 +1,5 @@
 import type { DockerSecretSpec, PinfyContext, SwarmContext } from "./types";
+import { parseSemver, semverMaiorOuIgual } from "../semver";
 import { blocoMontagensSegredos, blocoSegredosTopo, nomeSegredoVersionado, linhaEnvArquivo, exigeVersaoSegredos } from "./segredos-yaml";
 
 // Plugin WhatsApp (Pinfy) do Encha Tracker — Ciclo 119 F4. Tudo que o YAML da
@@ -29,11 +30,33 @@ export const PINFY_HEALTHZ_URL = `http://${PINFY_HOSTNAME}:${PINFY_PORTA}/api/he
 const CONSOLE_BASE_URL = "https://console.enchat.pro";
 
 /**
- * Versão mínima do app do Tracker que entende `TRACKER_PINFY_*` (F1 e F3).
- * "99.0.0" até a publicação: quem publica põe a primeira versão do Tracker com
- * o plugin. Um app antigo ignoraria as envs e o zap-api reiniciaria sem banco.
+ * Versão mínima do app do Tracker que entende `TRACKER_PINFY_*` (F1 e F3). Um app antigo ignoraria as
+ * envs e o zap-api reiniciaria sem banco.
+ *
+ * O Tracker publica em duas linhas ao mesmo tempo (a estável, hoje 1.4.x, e a beta, hoje 1.5.x), então
+ * um número só não serve: o mínimo da estável deixaria passar toda beta antiga. Por isso o mínimo é por
+ * LINHA (`maior.menor`) em `PINFY_VERSAO_MINIMA_POR_LINHA`, e `PINFY_VERSAO_MINIMA_APP` é o mínimo de
+ * toda linha que não está no mapa.
+ *
+ * Fechado até a publicação: "99.0.0" e mapa vazio recusam todo Tracker que existe. Quem publica o
+ * primeiro Tracker com o plugin põe aqui a versão de cada linha em que ele saiu (por exemplo
+ * `{ "1.4": "1.4.5", "1.5": "1.5.91" }`) e baixa `PINFY_VERSAO_MINIMA_APP` para a primeira linha em que
+ * todo Tracker já nasce com o plugin (por exemplo "1.6.0").
  */
 export const PINFY_VERSAO_MINIMA_APP = "99.0.0";
+export const PINFY_VERSAO_MINIMA_POR_LINHA: Readonly<Record<string, string>> = {};
+
+/** true só se a versão (semver estrito) é >= o mínimo da linha dela; sem linha no mapa, >= o mínimo geral. Ilegível = false. */
+export function versaoEntendePinfy(
+  versao: string,
+  porLinha: Readonly<Record<string, string>> = PINFY_VERSAO_MINIMA_POR_LINHA,
+  geral: string = PINFY_VERSAO_MINIMA_APP
+): boolean {
+  const p = parseSemver(versao);
+  if (!p) return false;
+  const minimo = Object.prototype.hasOwnProperty.call(porLinha, `${p[0]}.${p[1]}`) ? porLinha[`${p[0]}.${p[1]}`] : geral;
+  return semverMaiorOuIgual(versao, minimo);
+}
 
 // Segredos do Docker do Pinfy (base sem a época). Nomes de arquivo em /run/secrets.
 export const BASE_PINFY_MASTER_KEY = "encha_tracker_pinfy_master_key";

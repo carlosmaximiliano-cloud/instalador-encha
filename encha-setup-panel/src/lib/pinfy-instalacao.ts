@@ -25,9 +25,8 @@ import { encryptSecret, decryptSecret } from "./crypto";
 import { logAudit } from "./audit";
 import { machineIdNovo } from "./enchat-fingerprint";
 import { getOrCreateMachineId, pareamentoAtivo, chaveDoPareamento } from "./pairing-store";
-import { parseSemver, semverMaiorOuIgual } from "./semver";
 import { tagDaImagem } from "./ordem-versao";
-import { fetchLatestRelease, ReleaseInfoError } from "./release-info";
+import { fetchLatestRelease, fetchLatestReleaseCached, ReleaseInfoError } from "./release-info";
 import { exchangeLicenseForGhcrCredentials } from "./registry-auth";
 import {
   createDockerSecret,
@@ -65,7 +64,6 @@ import {
   PINFY_REGISTRY_URL,
   PINFY_SERVICO_SWARM,
   PINFY_STACK_CHAVE,
-  PINFY_VERSAO_MINIMA_APP,
   aplicarPinfyNoArquivo,
   removerPinfyDoArquivo,
   segredosDockerDoPinfy,
@@ -73,6 +71,7 @@ import {
   specAppSemPinfy,
   specUpdaterComPinfy,
   specUpdaterSemPinfy,
+  versaoEntendePinfy,
   type SegredoCriado,
   type ValoresSegredosPinfy,
 } from "./stacks/encha-tracker-pinfy";
@@ -183,7 +182,64 @@ export function imagemDoPinfy(r: ReleasePinfy): string {
 export function appEntendePinfy(imagemApp: string | null): boolean {
   if (!imagemApp) return false;
   const tag = tagDaImagem(imagemApp);
-  return tag !== null && parseSemver(tag) !== null && semverMaiorOuIgual(tag, PINFY_VERSAO_MINIMA_APP);
+  return tag !== null && versaoEntendePinfy(tag);
+}
+
+/**
+ * O plugin pode ser oferecido nesta instalação? Só quando o Tracker vivo entende o plugin E o Console já
+ * publicou a release do Pinfy. Sem as duas coisas não há o que instalar, então o card não mostra o botão e
+ * a rota não abre pareamento (o pareamento é uma escrita real no Console). Qualquer dúvida fecha.
+ */
+export type DisponibilidadePinfy = { disponivel: true } | { disponivel: false; motivo: "app_antigo" | "sem_release" | "console_indisponivel" };
+
+export type DepsDisponibilidade = {
+  app: { imagem: () => Promise<string | null> };
+  /** true se o Console tem release publicada do Pinfy (consulta anônima); lança em falha de rede ou do Console. */
+  releasePublicada: () => Promise<boolean>;
+};
+
+export async function disponibilidadePinfy(deps: DepsDisponibilidade): Promise<DisponibilidadePinfy> {
+  let imagemApp: string | null = null;
+  try {
+    imagemApp = await deps.app.imagem();
+  } catch {
+    imagemApp = null;
+  }
+  if (!appEntendePinfy(imagemApp)) return { disponivel: false, motivo: "app_antigo" };
+  try {
+    if (!(await deps.releasePublicada())) return { disponivel: false, motivo: "sem_release" };
+  } catch {
+    return { disponivel: false, motivo: "console_indisponivel" };
+  }
+  return { disponivel: true };
+}
+
+/** Canais em que a release do Pinfy pode estar publicada (a consulta anônima não conhece o canal do plano). */
+const CANAIS_DA_RELEASE = ["stable", "beta"] as const;
+
+/** As dependências reais de `disponibilidadePinfy`: a imagem do app pelo Portainer e `/api/version?app=pinfy` sem chave (cache de 5 min). */
+export function criarDepsDisponibilidade(a: { token: string; endpointId: number }): DepsDisponibilidade {
+  return {
+    app: {
+      imagem: async () => {
+        const svc = await getServiceExact(a.token, a.endpointId, SERVICO_APP_TRACKER);
+        return svc?.Spec.TaskTemplate?.ContainerSpec?.Image ?? null;
+      },
+    },
+    releasePublicada: async () => {
+      for (const canal of CANAIS_DA_RELEASE) {
+        try {
+          await fetchLatestReleaseCached({ baseUrl: CONSOLE_BASE_URL, app: "pinfy", edicao: "full", canal }, `pinfy-disponivel:${canal}`);
+          return true;
+        } catch (e) {
+          // latest_version:null ("sem release") chega como contract/nao_publicada: tenta o outro canal.
+          if (e instanceof ReleaseInfoError && (e.reason === "contract" || e.reason === "nao_publicada")) continue;
+          throw e;
+        }
+      }
+      return false;
+    },
+  };
 }
 
 export async function instalarPinfy(deps: PinfyDeps): Promise<ResultadoInstalacao> {
