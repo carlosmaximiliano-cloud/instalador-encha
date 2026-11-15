@@ -85,6 +85,7 @@ async function setupMocks(opts: {
   vi.doMock("./portainer", () => ({
     deploySwarmStack: vi.fn(async () => ({ Id: "swarm-stack-1" })),
     discoverContext: vi.fn(async () => ({ endpointId: 1, swarmId: "swarm-1" })),
+    ensureMysqlDatabase: vi.fn(async () => undefined),
     ensurePostgresDatabase: vi.fn(async () => undefined),
     ensurePostgresExtension: vi.fn(async () => undefined),
     ensureSwarmVolume: vi.fn(async () => undefined),

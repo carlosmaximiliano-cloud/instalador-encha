@@ -2,6 +2,11 @@ import { z } from "zod";
 import { type StackDefinition, fqdn, slug } from "./types";
 import { randomBytes } from "node:crypto";
 
+// Usuário MySQL do site: wp_<slug>, hífen vira _ e corta em 32 (limite do MySQL).
+export function wordpressDbUser(slugSite: string): string {
+  return `wp_${slugSite.replace(/-/g, "_")}`.slice(0, 32);
+}
+
 const schema = z.object({
   url_wordpress: fqdn,
   nome_site_wordpress: slug,
@@ -23,12 +28,21 @@ export const wordpress: StackDefinition = {
     { name: "nome_site_wordpress", label: "Nome do Site (slug)", kind: "slug", placeholder: "lojaencha", group: "Configuração" },
   ],
   schema,
+  // Senha do usuário DEDICADO do site no MySQL (não a do root). O painel cria
+  // banco + usuário com ela antes do deploy (mysqlDatabases abaixo) — antes
+  // ela era sorteada e posta como senha do root, que nunca batia com a do
+  // MySQL: "Error establishing a database connection" em toda instalação.
   generateSecrets: () => [
     { name: "senha_mysql", value: randomBytes(16).toString("hex") },
   ],
+  mysqlDatabases: (values, secrets) => {
+    const v = values as z.infer<typeof schema>;
+    return [{ database: v.nome_site_wordpress, user: wordpressDbUser(v.nome_site_wordpress), password: secrets.senha_mysql }];
+  },
   generateYaml(values, secrets, ctx) {
     const v = values as z.infer<typeof schema>;
     const net = ctx.networkName;
+    const dbUser = wordpressDbUser(v.nome_site_wordpress);
     return `version: "3.7"
 services:
 
@@ -43,7 +57,7 @@ services:
       - WORDPRESS_DB_NAME=${v.nome_site_wordpress}
       - WORDPRESS_DB_HOST=mysql
       - WORDPRESS_DB_PORT=3306
-      - WORDPRESS_DB_USER=root
+      - WORDPRESS_DB_USER=${dbUser}
       - WORDPRESS_DB_PASSWORD=${secrets.senha_mysql}
       - WP_REDIS_HOST=redis
       - WP_REDIS_PORT=6379

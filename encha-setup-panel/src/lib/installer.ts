@@ -2,6 +2,7 @@ import { getStack } from "./stacks/registry";
 import {
   deploySwarmStack,
   discoverContext,
+  ensureMysqlDatabase,
   ensurePostgresDatabase,
   ensurePostgresExtension,
   ensureSwarmVolume,
@@ -642,6 +643,9 @@ export async function installStack(input: InstallInput): Promise<InstallResult> 
       for (const ext of extensions) {
         await ensurePostgresExtension(input.token, endpointId, database, ext);
       }
+    }
+    for (const spec of def.mysqlDatabases?.(parsed.data, secretMap) ?? []) {
+      await ensureMysqlDatabase(input.token, endpointId, spec);
     }
     const stackName = input.stackId.replace(/-/g, "_");
 

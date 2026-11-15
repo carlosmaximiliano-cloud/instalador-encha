@@ -810,6 +810,53 @@ export async function ensurePostgresDatabase(
   }
 }
 
+const MYSQL_SERVICE_NAME = "mysql_mysql";
+
+export type MysqlDatabaseSpec = { database: string; user: string; password: string };
+
+// Monta o script (sh) que garante banco + usuário dedicado no MySQL
+// compartilhado. Idempotente: CREATE ... IF NOT EXISTS, e ALTER USER
+// realinha a senha numa reinstalação. A senha de root vem do próprio
+// container (MYSQL_ROOT_PASSWORD), nunca do painel — assim funciona também
+// quando o MySQL foi instalado pelo secondary.sh. Os três valores são
+// validados por regex estrita antes de entrar no script (nunca input livre).
+// Espera o servidor DEFINITIVO aceitar login por TCP: na primeira subida o
+// entrypoint roda um mysqld temporário só por socket (--skip-networking) e
+// ainda sem a senha de root — `mysqladmin ping` responde ok nele e o
+// CREATE falhava com "Access denied" (visto num Percona 8.0 limpo).
+export function mysqlEnsureScript(spec: MysqlDatabaseSpec): string {
+  const { database, user, password } = spec;
+  if (!/^[a-zA-Z0-9_-]{1,64}$/.test(database)) throw new Error(`Nome de banco inválido: "${database}"`);
+  if (!/^[a-zA-Z0-9_]{1,32}$/.test(user)) throw new Error(`Nome de usuário MySQL inválido: "${user}"`);
+  if (!/^[a-zA-Z0-9]{12,128}$/.test(password)) throw new Error("Senha MySQL inválida (esperado alfanumérico)");
+  const sql =
+    `CREATE DATABASE IF NOT EXISTS \\\`${database}\\\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci; ` +
+    `CREATE USER IF NOT EXISTS '${user}'@'%' IDENTIFIED BY '${password}'; ` +
+    `ALTER USER '${user}'@'%' IDENTIFIED BY '${password}'; ` +
+    `GRANT ALL PRIVILEGES ON \\\`${database}\\\`.* TO '${user}'@'%'; ` +
+    `FLUSH PRIVILEGES;`;
+  return (
+    `export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; ` +
+    `i=0; until mysql -uroot -h127.0.0.1 -e "SELECT 1" >/dev/null 2>&1; do ` +
+    `i=$((i+1)); [ $i -ge 90 ] && echo "MySQL não respondeu" && exit 1; sleep 2; done; ` +
+    `mysql -uroot -h127.0.0.1 -e "${sql}"`
+  );
+}
+
+// Garante banco + usuário dedicado no MySQL compartilhado (serviço mysql_mysql).
+export async function ensureMysqlDatabase(
+  token: string,
+  endpointId: number,
+  spec: MysqlDatabaseSpec
+): Promise<void> {
+  const script = mysqlEnsureScript(spec);
+  const containerId = await waitForRunningContainer(token, endpointId, MYSQL_SERVICE_NAME);
+  const { exitCode, output } = await dockerExec(token, endpointId, containerId, ["sh", "-c", script]);
+  if (exitCode !== 0) {
+    throw new PortainerError(500, `Falha ao criar banco MySQL '${spec.database}': ${output || `exit code ${exitCode}`}`);
+  }
+}
+
 // Garante uma extensão num banco do Postgres compartilhado — idempotente
 // (CREATE EXTENSION IF NOT EXISTS). Chamado depois de ensurePostgresDatabase
 // para o mesmo banco. Mesma validação de dbName; extension passa pelo mesmo

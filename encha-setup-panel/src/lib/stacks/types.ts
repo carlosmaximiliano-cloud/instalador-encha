@@ -285,6 +285,15 @@ export type StackDefinition = {
    */
   postgresExtensions?: { database: string; extensions: string[] }[];
   /**
+   * Bancos + usuários dedicados a garantir no MySQL compartilhado (serviço
+   * mysql_mysql) antes do deploy. Função porque o nome costuma vir do que o
+   * usuário digitou (ex.: slug do site) e a senha de um segredo gerado.
+   */
+  mysqlDatabases?: (
+    values: Record<string, unknown>,
+    secrets: Record<string, string>
+  ) => { database: string; user: string; password: string }[];
+  /**
    * Diretórios a garantir (mkdir -p) no node manager antes do deploy —
    * necessário para bind mounts, que o Swarm não cria sozinho. Passe
    * `{ path, owner }` quando o processo dentro do container NÃO roda como
