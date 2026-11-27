@@ -13,6 +13,42 @@ import { type StackDefinition, fqdn, slug, strongPassword, username, email } fro
 // instalações em datas diferentes acabam rodando builds diferentes).
 export const PORTAINER_VERSION = "2.45.1";
 
+// Log de acesso do Traefik (formato JSON, lista de permissão). O formato
+// padrão (CLF) grava a linha do request com caminho E query — e os produtos
+// do ecossistema carregam segredo na URL (token das conexões genéricas do
+// Tracker em /api/webhook/c/{id}/{token}, ?token= do webhook da Kiwify,
+// token do webhook de venda do EnchaT em /api/vendas/in/{slug}/{token}).
+// Esse log fica em `docker logs` e no Portainer de cada VPS.
+//
+// Por isso: defaultmode=drop (nenhum campo sai, salvo os listados) e os
+// cabeçalhos também em drop (Authorization, Cookie, Referer). Só ficam os
+// campos de diagnóstico, nenhum com caminho ou query: RequestPath (que inclui
+// a query) e RequestAddr/ClientUsername/cabeçalhos ficam de fora. Flags e
+// semântica conferidas na doc da v3.4
+// (https://doc.traefik.io/traefik/v3.4/observability/access-logs/, seção
+// "Limiting the Fields/Including Headers") e numa prova com traefik:v3.4.0.
+//
+// NUNCA acrescentar RequestPath, RequestLine nem cabeçalhos aqui. As duas
+// funções que instalam o Traefik no secondary.sh (ferramenta_traefik_e_portainer
+// e instalar_traefik_e_portainer) repetem esta lista — ver
+// tests/test-traefik-accesslog.sh, que confere as três cópias.
+export const TRAEFIK_ACCESSLOG_FLAGS = [
+  "--accesslog=true",
+  "--accesslog.format=json",
+  "--accesslog.fields.defaultmode=drop",
+  "--accesslog.fields.names.StartUTC=keep",
+  "--accesslog.fields.names.RequestMethod=keep",
+  "--accesslog.fields.names.RequestHost=keep",
+  "--accesslog.fields.names.RequestProtocol=keep",
+  "--accesslog.fields.names.DownstreamStatus=keep",
+  "--accesslog.fields.names.OriginStatus=keep",
+  "--accesslog.fields.names.Duration=keep",
+  "--accesslog.fields.names.RouterName=keep",
+  "--accesslog.fields.names.ServiceName=keep",
+  "--accesslog.fields.names.RetryAttempts=keep",
+  "--accesslog.fields.headers.defaultmode=drop",
+] as const;
+
 const schema = z.object({
   url_portainer: fqdn,
   user_portainer: username,
@@ -108,7 +144,7 @@ services:
       - "--certificatesresolvers.letsencryptresolver.acme.storage=/etc/traefik/letsencrypt/acme.json"
       - "--certificatesresolvers.letsencryptresolver.acme.email=${v.email_ssl}"
       - "--log.level=INFO"
-      - "--accesslog=true"
+${TRAEFIK_ACCESSLOG_FLAGS.map((f) => `      - "${f}"`).join("\n")}
     volumes:
       - "vol_certificates:/etc/traefik/letsencrypt"
       - "/var/run/docker.sock:/var/run/docker.sock:ro"
