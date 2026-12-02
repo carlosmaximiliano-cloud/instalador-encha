@@ -12,7 +12,7 @@ import { semverMaiorOuIgual } from "../semver";
 // AJUSTAR AQUI: é a ÚNICA constante a mexer quando a release estável real que
 // contém o proxy for publicada. Conferir contra a release PUBLICADA, nunca
 // contra o plano (mesma lição do ENCHAT_VERSAO_MINIMA_SEGREDOS).
-// TODO confirmar no Publicar
+// 0.5.1 = primeira estável com o subcomando docker-proxy (publicada em 02/12/2026).
 export const VERSAO_MIN_DOCKER_PROXY = "0.5.1";
 
 // Builds do canal beta (tag `beta-<12 hex>`, a mesma gramática de fixar-versoes.ts, geradas a cada push em
