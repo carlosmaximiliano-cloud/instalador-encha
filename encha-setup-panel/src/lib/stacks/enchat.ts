@@ -2,6 +2,7 @@ import { z } from "zod";
 import { type DockerSecretSpec, type StackDefinition, type SwarmContext, fqdn } from "./types";
 import { randomBytes } from "node:crypto";
 import { ENCHAT_APP_HOSTNAME } from "../enchat-fingerprint";
+import { enchatUsaDockerProxy } from "./enchat-docker-proxy";
 import { LABEL_RECURSOS_ENCHAT, RECURSO_SEGREDOS_ARQUIVO, enchatPortaoSegredos, enchatUsaSegredos } from "./enchat-segredos";
 import {
   blocoMontagensSegredos,
@@ -387,6 +388,9 @@ export const enchat: StackDefinition = {
     const segTopo = blocoSegredosTopo(usar, todasAtivas, versaoSeg);
     const env = (nome: string, chave: ChaveSegredo, servico: keyof typeof ativas, valor: string) =>
       linhaEnv(usar, nome, chave, valor, ativas[servico]);
+    // Portão por versão do socket-proxy (R7/I5 — ver enchat-docker-proxy.ts):
+    // abaixo da mínima, cada bloco condicional abaixo é vazio e o YAML é o de sempre.
+    const proxy = enchatUsaDockerProxy(imageTag);
     return `version: "3.7"
 services:
 
@@ -477,7 +481,7 @@ ${segApp}    deploy:
     image: ${updaterRepo}:${imageTag}
     hostname: enchat-updater
     networks:
-      - enchat_net
+      - enchat_net${proxy ? "\n      - enchat_docker_net" : ""}
     # /data guarda o STATE_FILE: progresso do update em andamento (a conexão
     # de quem disparou morre junto com o app sendo trocado) e o histórico
     # de versões aplicadas que o sidecar usa para recusar versão MENOR que
@@ -485,10 +489,14 @@ ${segApp}    deploy:
     # contêiner. Bind no mesmo diretório que ENCHAT GRÁTIS/swarm/
     # docker-stack.yaml usa (/var/enchat/updater, criado via hostDirs).
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-      - /var/enchat/updater:/data
+${proxy ? "" : "      - /var/run/docker.sock:/var/run/docker.sock\n"}      - /var/enchat/updater:/data
     environment:
-${env("UPDATER_TOKEN", "updater_token", "updater", secrets.updater_token)}
+${proxy ? `      # R7/I5: SEM docker.sock aqui — quem o monta é o enchat-docker-proxy (abaixo), um
+      # socket-proxy com allowlist, alcançado por uma rede overlay interna só dos dois.
+      DOCKER_HOST: "tcp://enchat-docker-proxy:2375"
+      # A autoatualização recria também o proxy (mesma imagem) — start-first.
+      UPDATER_PROXY_SWARM_SERVICE: "enchat_enchat-docker-proxy"
+` : ""}${env("UPDATER_TOKEN", "updater_token", "updater", secrets.updater_token)}
       LICENSE_SERVER_URL: "${CONSOLE_BASE_URL}"
       ENCHAT_EDICAO: "free"
       ENCHAT_CANAL: "stable"
@@ -515,7 +523,35 @@ ${segUpdater}    deploy:
         constraints:
           - node.role == manager
 
-  # Pinfy é nativo do EnchaT, sem licença própria — o limite de instâncias
+${proxy ? `  # Socket-proxy do Docker (R7/I5): único serviço desta stack com o docker.sock. Mesma
+  # imagem do enchat_updater, comando "docker-proxy" — repassa só as chamadas da Engine
+  # API que o updater faz e inspeciona o corpo do update (sem bind fora dos diretórios
+  # abaixo, sem imagem fora dos repos permitidos, docker.sock só no spec do próprio
+  # proxy). Nunca publica porta; precisa de manager (API do Swarm). Espelho de
+  # ENCHAT GRÁTIS/swarm/docker-stack.yaml; nomes completos = stack "enchat" + chave.
+  enchat-docker-proxy:
+    image: ${updaterRepo}:${imageTag}
+    hostname: enchat-docker-proxy
+    command: ["docker-proxy"]
+    networks:
+      - enchat_docker_net
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      PROXY_REPOS_PERMITIDOS: "ghcr.io/enchainterno,ghcr.io/carlosmaximiliano-cloud"
+      PROXY_BINDS_PERMITIDOS: "/var/enchat/media,/var/enchat/updater"
+      PROXY_SERVICOS_SWARM: "enchat_enchat_app,enchat_enchat_pinfy,enchat_enchat_updater,enchat_enchat-docker-proxy"
+      PROXY_SERVICOS_COM_SOCKET: "enchat_enchat-docker-proxy"
+      TZ: "America/Sao_Paulo"
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: any
+      placement:
+        constraints:
+          - node.role == manager
+
+` : ""}  # Pinfy é nativo do EnchaT, sem licença própria — o limite de instâncias
   # por plano é entitlement do Console imposto pelo app. O hostname fixo e o
   # LICENSE_SERVER_URL abaixo são compatibilidade temporária com a imagem
   # anterior à remoção do licenciamento (ver PINFY_LICENSE_SERVER_URL).
@@ -566,7 +602,11 @@ networks:
   enchat_net:
     driver: overlay
     attachable: true
-${segTopo}`;
+${proxy ? `  # Só o enchat_updater e o enchat-docker-proxy. Não "attachable": nenhum container avulso entra.
+  enchat_docker_net:
+    driver: overlay
+    internal: true
+` : ""}${segTopo}`;
   },
   postInstall: {
     // accessUrl fica LIMPO de propósito: installer.ts o usa para conferir o
