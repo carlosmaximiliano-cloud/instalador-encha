@@ -1,0 +1,139 @@
+{
+  "auditoria": "seguranca-proxy-updater",
+  "data": "2026-12-02",
+  "repo": "Projeto Instalador-Encha (Encha Setup)",
+  "branch": "seguranca/proxy-updater",
+  "base": "5d77192",
+  "commits_auditados": ["3de8e4e", "0b9d2c1"],
+  "commits_da_auditoria": [
+    { "sha": "e52b356", "resumo": "testes: servico do proxy comparado byte a byte, nomes do Swarm derivados do YAML, beta com gramatica exata" },
+    { "sha": "c82c3b8", "resumo": "restart-policy: enchat-docker-proxy na allowlist do enchat, opcional (lacuna 1)" },
+    { "sha": "f74aff3", "resumo": "fixar-versoes/sincronizacao: proxy acompanha a imagem do updater (lacuna 2)" }
+  ],
+  "referencia_enchat": {
+    "ref": "origin/main 181f88b0",
+    "arquivos": [
+      "ENCHAT GRÁTIS/swarm/docker-stack.yaml",
+      "ENCHAT GRÁTIS/swarm/README.md",
+      "cmd/enchat-updater/README.md",
+      "cmd/enchat-updater/dockerproxy.go",
+      "cmd/enchat-updater/restauracao.go",
+      "cmd/enchat-updater/autoatualizacao.go"
+    ]
+  },
+  "veredito": "aprovado_com_pendencias",
+  "veredito_resumo": "O YAML gerado acima do gate bate com o que o proxy aceita (dockerproxy.go) e com a stack de referencia do ENCHAT. Nenhum caminho dá root alem do que o proxy ja permite. As duas lacunas conhecidas foram fechadas com testes que falhavam antes. Tres lacunas de teste achadas por mutacao foram fechadas. Bloqueia a PUBLICACAO (nao o merge): nenhuma release do EnchaT publicada tem o subcomando docker-proxy, e o gate e so por versao.",
+  "verificacoes": {
+    "proxy_servicos_swarm": {
+      "ok": true,
+      "detalhe": "enchat_enchat_app, enchat_enchat_pinfy, enchat_enchat_updater e enchat_enchat-docker-proxy (stack 'enchat' + chave). Batem com SWARM_SERVICE, PINFY_SWARM_SERVICE e UPDATER_PROXY_SWARM_SERVICE do updater e com o com.docker.swarm.service.name que a autoatualizacao descobre. O Postgres fica de fora (o updater nunca o toca). Atualizacao em 1 clique, upgrade free->full (repos dos dois donos em PROXY_REPOS_PERMITIDOS, binds /var/enchat/media e /var/enchat/updater no proprio diretorio), autoatualizacao do updater e do proxy, e a restauracao da vigilia passam todas. Nenhum nome sobrando."
+    },
+    "proxy_servicos_com_socket": { "ok": true, "detalhe": "So enchat_enchat-docker-proxy. O spec dele segue as regras de specDoProxyFixo: Args [docker-proxy], so o mount do socket, sem portas, sem Secrets/Configs/Healthcheck, Env so com PROXY_* e TZ." },
+    "proxy_binds_permitidos": { "ok": true, "detalhe": "/var/enchat/media,/var/enchat/updater. Nenhum dos dois contem o docker.sock (validar() aceita). Sem PROXY_BINDS_SOMENTE_LEITURA/ESCRITA: o Setup nao tem arquivo de env. O /data do updater e um diretorio gravavel, entao vale a AUD-R7-18: so o proprio diretorio pode ser montado." },
+    "socket_so_no_proxy": { "ok": true, "detalhe": "docker.sock aparece uma unica vez no YAML, como unico volume do proxy. O updater fica sem ele e usa DOCKER_HOST=tcp://enchat-docker-proxy:2375." },
+    "rede_interna": { "ok": true, "detalhe": "enchat_docker_net: overlay, internal: true, nao attachable. So o updater e o proxy entram nela, e o proxy nao entra em nenhuma outra rede." },
+    "porta_2375_publicada": { "ok": true, "detalhe": "Nenhum ports: no YAML. portas-publicadas.test.ts renderiza o enchat em 1.2.3, que fica acima do gate, entao cobre o layout com proxy." },
+    "gate_lado_seguro": { "ok": true, "detalhe": "Tag ilegivel, ausente, latest, v0.5.1 ou beta fora da gramatica beta-<12 hex> mantem o layout antigo, byte a byte igual aos goldens." },
+    "stack_enchat_espelhada": { "ok": true, "detalhe": "restart_policy, deploy e labels do proxy (replicas 1, condition any, placement manager, sem labels e sem update_config) e do updater batem com ENCHAT GRÁTIS/swarm/docker-stack.yaml." },
+    "opcao_84_secondary_sh": { "ok": true, "detalhe": "A opcao 84 nao sobe o updater, entao nao tem docker.sock e nao precisa de espelho." }
+  },
+  "achados": [
+    {
+      "id": "PX-01",
+      "vertente": "a",
+      "severidade": "alta",
+      "status": "corrigido",
+      "commit": "e52b356",
+      "titulo": "Teste decorativo: proxy tambem na rede do Traefik passava",
+      "detalhe": "O teste usava toContain('networks:\\n - enchat_docker_net\\n'). Com uma rede acrescentada DEPOIS dela, o teste continuava verde (mutacao M1 sobreviveu). Na rede do Traefik, qualquer conteiner de qualquer stack da VPS alcancaria o socket-proxy, o que da root no host. Agora o bloco do servico e comparado byte a byte, e o YAML parseado prova que so o updater e o proxy estao na rede interna."
+    },
+    {
+      "id": "PX-02",
+      "vertente": "a",
+      "severidade": "media",
+      "status": "corrigido",
+      "commit": "e52b356",
+      "titulo": "Teste decorativo: variavel de politica a mais e segredos no proxy passavam",
+      "detalhe": "Duas mutacoes sobreviveram. M16: PROXY_MODO_COMPOSE=1, que libera containers/create/start pelo proxy. M17: segredos montados no proxy, que o specDoProxyFixo nega, matando a autoatualizacao do proxy. As duas morrem agora com a comparacao exata do bloco."
+    },
+    {
+      "id": "PX-03",
+      "vertente": "a",
+      "severidade": "baixa",
+      "status": "corrigido",
+      "commit": "e52b356",
+      "titulo": "Gramatica beta sem caso de borda testado",
+      "detalhe": "Um TAG_BETA sem ancora final aceitaria beta-<13 hex> e passava no teste (mutacao G4). O ramo e defensivo, porque release-info.ts recusa tag fora de X.Y.Z. Caso acrescentado."
+    },
+    {
+      "id": "PX-04",
+      "vertente": "a",
+      "severidade": "alta",
+      "status": "corrigido",
+      "commit": "f74aff3",
+      "titulo": "Lacuna 2: a fixacao de versoes nao acompanhava o proxy",
+      "detalhe": "aplicarPatchCompose fixava so app, Pinfy e updater. Depois de uma atualizacao em 1 clique (que troca o proxy junto com o updater), um 'Update the stack' com Re-pull devolvia o unico servico com docker.sock a versao da instalacao. Correcao: com o servico enchat-docker-proxy no compose, a linha image dele recebe a referencia exata (com digest) do updater em execucao. Trava: se o updater estiver abaixo de VERSAO_MIN_DOCKER_PROXY, a linha nao regride. Um proxy sozinho atrasado conta como diferenca de repo/tag no modo auto. Testes falharam antes e as mutacoes F1-F4 morrem."
+    },
+    {
+      "id": "PX-05",
+      "vertente": "c",
+      "severidade": "baixa",
+      "status": "corrigido",
+      "commit": "c82c3b8",
+      "titulo": "Lacuna 1: o reconciliador de restart_policy nao conhecia o proxy",
+      "detalhe": "STACK_RESTART_ENCHAT ganha enchat-docker-proxy, opcional e so com imagem enchat-updater. Efeito colateral real: a reconferencia sob o lease passa de 6 para 7 chamadas de API. O pior caso fica em 7 min, com 3 min de margem ate o TTL de 10. O teste de pior caso e o comentario do runtime registram o novo teto, e as mutacoes R1-R4 morrem."
+    },
+    {
+      "id": "PX-06",
+      "vertente": "a",
+      "severidade": "alta",
+      "status": "aberto",
+      "bloqueia": "publicacao do Encha Setup pela esteira do Monitor",
+      "titulo": "Nenhuma release publicada do EnchaT tem o subcomando docker-proxy, e o gate e so por versao",
+      "detalhe": "dockerproxy.go esta so em origin/main do ENCHAT. Nao esta em full-v0.5.0, free-v0.5.0 nem em origin/edicao/gratis, que e de onde saem as tags free-v*. Se free-v0.5.1 sair de edicao/gratis sem o merge de main, o gate abre numa imagem sem o subcomando: o proxy entra em crash-loop, o updater fica sem socket e a atualizacao em 1 clique morre. App, Pinfy e Postgres seguem de pe. Acao: so publicar este Setup depois de existir release estavel free com o docker-proxy, e ajustar VERSAO_MIN_DOCKER_PROXY para essa versao, conferida contra a release PUBLICADA. Recomendacao de defesa em profundidade, que muda contrato e fica fora desta auditoria: gate tambem por LABEL (com.enchat.recursos contendo 'docker-proxy' na imagem do updater), como ja e feito com os segredos."
+    },
+    {
+      "id": "PX-07",
+      "vertente": "a",
+      "severidade": "media",
+      "status": "aberto",
+      "titulo": "Instalacoes ja feitas pelo Setup continuam com docker.sock no updater",
+      "detalhe": "O layout so muda quando o YAML e gerado de novo, numa instalacao ou reinstalacao com release >= minima. A autoatualizacao do sidecar nao migra a stack. As instalacoes atuais seguem com o socket cru no updater, que e o status quo e nao uma regressao. A migracao exige funcionalidade nova (regravar o compose com proxy e rede) e e decisao de ciclo."
+    },
+    {
+      "id": "PX-08",
+      "vertente": "d",
+      "severidade": "baixa",
+      "status": "aberto",
+      "titulo": "Doc do ENCHAT diz que o Setup ainda nao espelha o proxy",
+      "detalhe": "Em cmd/enchat-updater/README.md, secao 'Passo manual', o texto diz: 'Painel Encha Setup ... fica no socket direto ate o gerador de stack do Encha Setup espelhar o proxy'. Atualizar no ENCHAT quando este Setup for publicado. E outro repo, entao nao foi tocado aqui."
+    },
+    {
+      "id": "PX-09",
+      "vertente": "a",
+      "severidade": "info",
+      "status": "aceito",
+      "titulo": "A imagem do proxy fixada no arquivo vem do updater em execucao",
+      "detalhe": "Um updater comprometido pode trocar a propria tag por outra enchat-updater dos dois donos. A fixacao copiaria essa tag para o proxy, mas o proprio proxy ja permite isso pelo service update (specDoProxyFixo so exige o repo enchat-updater). analisarImagens limita a gramatica a enchat-updater dos dois donos com X.Y.Z/beta. Nao ha capacidade nova."
+    }
+  ],
+  "mutacoes": {
+    "enchat.ts (contra enchat-docker-proxy.test.ts)": {
+      "antes": "14/17 mortas, sobreviveram M1 (proxy na rede do Traefik), M16 (PROXY_MODO_COMPOSE), M17 (segredos no proxy)",
+      "depois": "17/17 mortas"
+    },
+    "enchat-docker-proxy.ts (gate)": { "antes": "3/4, sobreviveu G4 (beta sem ancora final)", "depois": "4/4" },
+    "restart-policy.ts (correcao da lacuna 1)": { "depois": "4/4 (R1 nao-opcional, R2 imagem do app aceita, R3 nome Swarm, R4 nome compose)" },
+    "fixar-versoes.ts (correcao da lacuna 2)": { "depois": "4/4 (F1 proxy nao acompanha, F2 sem trava de minima, F3 imagem do app, F4 sem digest)" }
+  },
+  "gates": {
+    "vitest": "83 arquivos, 1160 passaram, 6 pulados (antes da auditoria: 1142 passaram, 6 pulados)",
+    "tsc_noEmit": "exit 0",
+    "npm_run_build": "exit 0",
+    "commitado_via_git_archive": "tsc exit 0 e vitest 1160 passaram na arvore extraida de git archive HEAD (node_modules por symlink)"
+  },
+  "nao_feito": [
+    "Sem push, tag, bump ou Publicar. Nenhum arquivo de versao tocado (version.ts, package.json, package-lock.json, main.sh, secondary.sh).",
+    "Nenhum teste contra Swarm/Portainer reais: a verificacao das variaveis PROXY_* foi feita por leitura de dockerproxy.go e autoatualizacao.go e pela coerencia do YAML gerado."
+  ]
+}
