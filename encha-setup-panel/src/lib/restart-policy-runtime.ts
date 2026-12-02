@@ -328,7 +328,7 @@ export async function reconciliarStack(def: StackRestart, op: OpcoesReconciliar)
             ? () => comTimeout(lerEstadoDoUpdaterTracker(token, endpointId, agora), jobMs, "estado_updater_tracker")
             : null;
       if (leitorDeEstado) {
-        // A reconferência sob o lease pode levar até 6 min e a leitura do estado até 4: renova ANTES do portão
+        // A reconferência sob o lease pode levar até 7 min (5 serviços + 2 leituras de 60 s) e a leitura do estado até 4: renova ANTES do portão
         // para que a margem do TTL no pior caso não seja zero.
         await renovarLease("estado");
         const est = await leitorDeEstado();

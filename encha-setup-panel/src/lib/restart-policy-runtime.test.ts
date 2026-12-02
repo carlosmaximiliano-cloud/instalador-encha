@@ -319,8 +319,9 @@ describe("fora da allowlist fica intacto", () => {
     const { tentarReconciliarRestart } = await runtime();
     await tentarReconciliarRestart(NA_JANELA, { esperar: async () => {}, convergenciaMs: 20_000 });
     const nomes = new Set(m.getServiceExact.mock.calls.map((c) => c[2]));
-    // + o pinfy opcional do Tracker (Ciclo 119 F4.1): na allowlist, lido e tratado como "conforme" se ausente.
-    expect([...nomes].sort()).toEqual([...Object.keys(IMG), "encha_tracker_pinfy"].sort());
+    // + o pinfy opcional do Tracker (Ciclo 119 F4.1) e o enchat-docker-proxy opcional (R7/I5): na
+    // allowlist, lidos e tratados como "conforme" se ausentes.
+    expect([...nomes].sort()).toEqual([...Object.keys(IMG), "encha_tracker_pinfy", "enchat_enchat-docker-proxy"].sort());
   });
 });
 
@@ -800,10 +801,10 @@ describe("lease renovado antes do portão de estado do sidecar", () => {
     expect(r.etapa).toBe("aplicado");
   });
 
-  it("pior caso: o maior intervalo entre renovações fica abaixo de 6 min do TTL de 10 min", async () => {
+  it("pior caso: o maior intervalo entre renovações fica abaixo de 7 min do TTL de 10 min", async () => {
     instalaEnchat();
     espiaRenovacoes();
-    // Relógio simulado: cada chamada da reconferência (as 6 do segundo ler) leva 60 s, o sidecar 4 min, a gravação
+    // Relógio simulado: cada chamada da reconferência (as 7 do segundo ler) leva 60 s, o sidecar 4 min, a gravação
     // 4 min e cada chamada do passo ao vivo 60 s. A cada passo o sincronizador sonda a chave.
     const passo = async (ms: number) => {
       relogioMs += ms;
@@ -818,10 +819,11 @@ describe("lease renovado antes do portão de estado do sidecar", () => {
         return r;
       });
     };
-    // As 6 primeiras leituras (4 serviços + listStacks + getStackFile) são a leitura barata, antes do lease: não avançam.
-    embrulha(m.getServiceExact, MIN, 6);
-    embrulha(m.listStacks, MIN, 6);
-    embrulha(m.getStackFile, MIN, 6);
+    // As 7 primeiras leituras (5 serviços — o enchat-docker-proxy opcional incluído — + listStacks + getStackFile)
+    // são a leitura barata, antes do lease: não avançam.
+    embrulha(m.getServiceExact, MIN, 7);
+    embrulha(m.listStacks, MIN, 7);
+    embrulha(m.getStackFile, MIN, 7);
     embrulha(m.listServiceTasks, MIN, -1);
     embrulha(m.updateServiceRestartPolicy, MIN, -1);
     m.estado.mockImplementation(async () => {
@@ -837,7 +839,9 @@ describe("lease renovado antes do portão de estado do sidecar", () => {
     const r = await tick("enchat", { esperar: async () => passo(5_000) });
     const instantes = [NA_JANELA, ...tempos]; // a tomada inicial + cada renovação
     const maior = Math.max(...instantes.slice(1).map((t, i) => t - instantes[i]));
-    expect(maior).toBeLessThanOrEqual(6 * MIN);
+    // 7 chamadas de 60 s na reconferência (5 serviços com o enchat-docker-proxy opcional, R7/I5): 3 min de
+    // margem até o TTL de 10 min. Um serviço a mais na allowlist do enchat precisa rever este teto.
+    expect(maior).toBeLessThanOrEqual(7 * MIN);
     expect(maior).toBeGreaterThan(0);
     expect(retornos.length).toBeGreaterThan(10); // a sondagem rodou a cada passo
     expect(retornos.some((x) => x)).toBe(false); // e o lease nunca venceu entre uma chamada e outra

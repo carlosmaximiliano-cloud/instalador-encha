@@ -99,6 +99,11 @@ const renders: Record<string, string> = {
     secretsEnchat,
     ctx("ghcr.io/enchainterno/enchat-free", "0.4.3", { versaoSegredos: "1758900000", imagensSuportamSegredos: true })
   ),
+  "enchat (com o enchat-docker-proxy, 0.5.1)": enchat.generateYaml(
+    { url_enchat: "crm.exemplo.com", chave_licenca: "K" },
+    secretsEnchat,
+    ctx("ghcr.io/enchainterno/enchat-free", "0.5.1", { versaoSegredos: "1758900000", imagensSuportamSegredos: true })
+  ),
   "encha-tracker": enchaTracker.generateYaml(
     { dominio_tracker: "tracker.exemplo.com", email_ativacao: "c@exemplo.com", senha_admin: "SenhaForte#123" },
     secretsTracker,
@@ -138,6 +143,9 @@ describe("restart_policy dos templates: any, sem max_attempts, banco sem start-f
   it("cobre os serviços de vida longa esperados (o gate não passa por não achar nada)", () => {
     expect(servicosDoYaml(renders["enchat (formato antigo, 0.3.2)"]).map((s) => s.nome).sort()).toEqual(
       ["enchat_app", "enchat_pinfy", "enchat_postgres", "enchat_updater"]
+    );
+    expect(servicosDoYaml(renders["enchat (com o enchat-docker-proxy, 0.5.1)"]).map((s) => s.nome).sort()).toEqual(
+      ["enchat-docker-proxy", "enchat_app", "enchat_pinfy", "enchat_postgres", "enchat_updater"]
     );
     expect(servicosDoYaml(renders["encha-tracker"]).map((s) => s.nome).sort()).toEqual(["app", "postgres", "updater"]);
     expect(servicosDoYaml(renders["encha-tracker com o plugin Pinfy"]).map((s) => s.nome).sort()).toEqual(["app", "pinfy", "postgres", "updater"]);

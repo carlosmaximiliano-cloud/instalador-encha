@@ -114,7 +114,7 @@ describe("planejarServico — allowlist fechada", () => {
     const vivos = Object.fromEntries(
       STACK_RESTART_ENCHAT.servicos.map((s) => [s.swarm, svc(s.swarm, { image: s.papel === "banco" ? PG : s.papel === "pinfy" ? "ghcr.io/enchainterno/pinfy:0.4.7" : s.papel === "updater" ? "ghcr.io/enchainterno/enchat-updater:0.4.7" : APP, rp: OF })])
     );
-    expect(planejarStack(STACK_RESTART_ENCHAT, vivos).map((p) => p.servico.papel)).toEqual(["banco", "app", "pinfy", "updater"]);
+    expect(planejarStack(STACK_RESTART_ENCHAT, vivos).map((p) => p.servico.papel)).toEqual(["banco", "app", "pinfy", "updater", "proxy"]);
   });
 });
 
@@ -195,6 +195,49 @@ describe("aplicarPatchRestartCompose — enchat", () => {
     const r = aplicarPatchRestartCompose(y, STACK_RESTART_ENCHAT);
     expect(r.mudancas).toEqual([{ servico: "enchat_postgres", de: "any/max_attempts=4", para: "any" }]);
     expect(r.compose).toBe(enchatNovo);
+  });
+});
+
+// R7/I5: a partir de VERSAO_MIN_DOCKER_PROXY a stack enchat ganha o enchat-docker-proxy
+// (mesma imagem do updater). Opcional: instalação anterior não o tem e isso não é pulo.
+describe("STACK_RESTART_ENCHAT — enchat-docker-proxy opcional (R7/I5)", () => {
+  const proxy = STACK_RESTART_ENCHAT.servicos.find((x) => x.compose === "enchat-docker-proxy")!;
+  const IMG_UPD = "ghcr.io/enchainterno/enchat-updater:0.5.1";
+  const enchatProxyNovo = enchat.generateYaml(
+    { url_enchat: "crm.exemplo.com", chave_licenca: "K" },
+    secretsEnchat,
+    ctx("ghcr.io/enchainterno/enchat-free", "0.5.1")
+  );
+
+  it("está na allowlist pelo nome completo do Swarm, opcional, depois do updater", () => {
+    expect(proxy).toMatchObject({ swarm: "enchat_enchat-docker-proxy", opcional: true });
+    const nomes = STACK_RESTART_ENCHAT.servicos.map((x) => x.compose);
+    expect(nomes.indexOf("enchat-docker-proxy")).toBeGreaterThan(nomes.indexOf("enchat_updater"));
+  });
+
+  it("ausente é conforme (instalação sem proxy), não 'pulado'", () => {
+    expect(planejarServico(proxy, null)).toEqual({ servico: proxy, acao: "conforme" });
+  });
+
+  it("presente fora de any é ajustado; já em any é conforme", () => {
+    expect(planejarServico(proxy, svc(proxy.swarm, { image: IMG_UPD, rp: OF }))).toMatchObject({ acao: "ajustar", para: { Condition: "any", MaxAttempts: 0 } });
+    expect(planejarServico(proxy, svc(proxy.swarm, { image: `${IMG_UPD}@sha256:${"a".repeat(64)}`, rp: { Condition: "any" } }))).toEqual({ servico: proxy, acao: "conforme" });
+  });
+
+  it("só a imagem do updater conta como imagem do proxy", () => {
+    for (const image of ["ghcr.io/enchainterno/enchat-free:0.5.1", "ghcr.io/enchainterno/pinfy:0.5.1", "ghcr.io/outro/enchat-updater:0.5.1", "ghcr.io/enchainterno/enchat-updater:latest"]) {
+      expect(planejarServico(proxy, svc(proxy.swarm, { image, rp: OF }))).toMatchObject({ acao: "pular", motivo: "imagem_fora_do_padrao" });
+    }
+  });
+
+  it("arquivo sem o proxy: nenhum pulo novo; arquivo com o proxy em on-failure: ajusta os 5", () => {
+    const sem = aplicarPatchRestartCompose(enchatAntigo, STACK_RESTART_ENCHAT);
+    expect(sem.pulados.map((x) => x.servico)).not.toContain("enchat-docker-proxy");
+    expect(aplicarPatchRestartCompose(enchatProxyNovo, STACK_RESTART_ENCHAT).nadaAFazer).toBe(true);
+    const r = aplicarPatchRestartCompose(antigo(enchatProxyNovo), STACK_RESTART_ENCHAT);
+    expect(r.mudancas.map((m) => m.servico).sort()).toEqual(["enchat-docker-proxy", "enchat_app", "enchat_pinfy", "enchat_postgres", "enchat_updater"]);
+    expect(r.pulados).toEqual([]);
+    expect(r.compose).toBe(enchatProxyNovo);
   });
 });
 

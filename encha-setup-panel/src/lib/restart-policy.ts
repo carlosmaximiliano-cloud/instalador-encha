@@ -19,7 +19,7 @@ import type { DockerServiceFull, ServiceRestartPolicy } from "./portainer";
 import { IMG } from "./fixar-versoes";
 import { limitesDoServicoOuNull } from "./compose-servico";
 
-export type PapelRestart = "banco" | "app" | "pinfy" | "updater" | "painel";
+export type PapelRestart = "banco" | "app" | "pinfy" | "updater" | "proxy" | "painel";
 
 export type ServicoRestart = {
   /** Nome do serviço dentro do compose (`enchat_app`). */
@@ -61,6 +61,15 @@ export const STACK_RESTART_ENCHAT: StackRestart = {
     { compose: "enchat_app", swarm: "enchat_enchat_app", papel: "app", imagemOk: ehImgEnchat(["enchat", "enchat-free"]) },
     { compose: "enchat_pinfy", swarm: "enchat_enchat_pinfy", papel: "pinfy", imagemOk: ehImgEnchat(["pinfy"]) },
     { compose: "enchat_updater", swarm: "enchat_enchat_updater", papel: "updater", imagemOk: ehImgEnchat(["enchat-updater"]) },
+    // Socket-proxy do updater (R7/I5, stacks/enchat-docker-proxy.ts): mesma imagem do updater, só
+    // nas instalações a partir de VERSAO_MIN_DOCKER_PROXY — ausente = conforme (não é "pulado").
+    {
+      compose: "enchat-docker-proxy",
+      swarm: "enchat_enchat-docker-proxy",
+      papel: "proxy",
+      imagemOk: ehImgEnchat(["enchat-updater"]),
+      opcional: true,
+    },
   ],
 };
 
