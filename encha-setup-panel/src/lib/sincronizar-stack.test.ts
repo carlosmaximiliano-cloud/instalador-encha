@@ -404,6 +404,62 @@ describe("lease renovado pelo sincronizador", () => {
   });
 });
 
+// R7/I5: com o enchat-docker-proxy na stack, a sincronização o fixa junto com o updater.
+describe("stack com o enchat-docker-proxy (R7/I5)", () => {
+  const APP52 = `ghcr.io/carlosmaximiliano-cloud/enchat:0.5.2${D("a")}`;
+  const PINFY52 = `ghcr.io/carlosmaximiliano-cloud/pinfy:0.5.2${D("b")}`;
+  const UPD52 = `ghcr.io/carlosmaximiliano-cloud/enchat-updater:0.5.2${D("c")}`;
+  const composeProxy = enchat.generateYaml(
+    { url_enchat: "crm.exemplo.com", chave_licenca: "K" },
+    {
+      enchat_master_key: "a", postgres_password: "b", pinfy_master_key: "c", pinfy_webhook_token: "d",
+      pinfy_panel_password: "e", pinfy_db_password: "f", pinfy_session_key: "g", updater_token: "h", enchat_setup_token: "i",
+    },
+    {
+      networkName: "rede", serverName: "x", email: "e@x.com",
+      release: { version: "0.5.1", imageRepo: "ghcr.io/enchainterno/enchat-free", imageTag: "0.5.1", obrigatoria: false },
+      machineId: "0123456789abcdef0123456789abcdef", fingerprint: "f",
+    }
+  );
+  const proxyNoArquivo = (y: string) => {
+    const ls = y.split("\n");
+    return ls.slice(ls.indexOf("  enchat-docker-proxy:") + 1).find((l) => /^ {4}image:/.test(l));
+  };
+
+  beforeEach(() => {
+    svcs = {
+      enchat_enchat_app: { image: APP52 },
+      enchat_enchat_pinfy: { image: PINFY52 },
+      enchat_enchat_updater: { image: UPD52, upd: "completed" },
+    };
+    m.estado.mockResolvedValue({ estado: { em_andamento: false, versao_atual: "0.5.2", app_imagem_aplicada: "ghcr.io/carlosmaximiliano-cloud/enchat" } });
+  });
+
+  it("auto: grava a imagem do proxy = a do updater (com digest)", async () => {
+    m.getStackFile.mockResolvedValue(composeProxy);
+    const { sincronizarStackEnchat } = await nucleo();
+    const r = await sincronizarStackEnchat(entrada("auto"));
+    expect(r.aplicada).toBe(true);
+    const novo = m.gravar.mock.calls[0][4] as string;
+    expect(proxyNoArquivo(novo)).toBe(`    image: ${UPD52}`);
+    expect(r.mudancas.map((x) => x.servico)).toContain("enchat-docker-proxy");
+  });
+
+  it("auto: só o proxy atrás (versão), o resto já fixado: ainda grava", async () => {
+    const quaseTudo = composeProxy
+      .replace(/^ {4}image: ghcr\.io\/enchainterno\/enchat-free:.*$/m, `    image: ${APP52}`)
+      .replace(/^ {4}image: ghcr\.io\/enchainterno\/pinfy:.*$/m, `    image: ${PINFY52}`)
+      .replace("    image: ghcr.io/enchainterno/enchat-updater:0.5.1\n    hostname: enchat-updater", `    image: ${UPD52}\n    hostname: enchat-updater`);
+    expect(proxyNoArquivo(quaseTudo)).toBe("    image: ghcr.io/enchainterno/enchat-updater:0.5.1");
+    m.getStackFile.mockResolvedValue(quaseTudo);
+    const { sincronizarStackEnchat } = await nucleo();
+    const r = await sincronizarStackEnchat(entrada("auto"));
+    expect(r.aplicada).toBe(true);
+    expect(r.mudancas).toEqual([{ servico: "enchat-docker-proxy", de: "ghcr.io/enchainterno/enchat-updater:0.5.1", para: UPD52 }]);
+    expect(proxyNoArquivo(m.gravar.mock.calls[0][4] as string)).toBe(`    image: ${UPD52}`);
+  });
+});
+
 describe("diferemRepoTag", () => {
   it("separa troca de versão de troca só de digest", async () => {
     const { diferemRepoTag } = await nucleo();

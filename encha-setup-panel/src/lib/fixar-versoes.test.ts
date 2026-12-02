@@ -231,3 +231,78 @@ describe("aplicarPatchCompose", () => {
     expect(r.compose).toContain("secrets:");
   });
 });
+
+// R7/I5: a partir de VERSAO_MIN_DOCKER_PROXY a stack tem o enchat-docker-proxy, com a MESMA
+// imagem do enchat_updater (a autoatualização do sidecar troca os dois juntos). Sem acompanhar,
+// um "Update the stack" com Re-pull devolveria o proxy — o único serviço com o docker.sock — à
+// versão da instalação, e a fixação nunca mais veria a diferença.
+describe("aplicarPatchCompose — enchat-docker-proxy acompanha o updater (R7/I5)", () => {
+  const D = "@sha256:" + "d".repeat(64);
+  const ctxProxy: SwarmContext = {
+    ...ctxAntigo,
+    release: { version: "0.5.1", imageRepo: "ghcr.io/enchainterno/enchat-free", imageTag: "0.5.1", obrigatoria: false },
+  };
+  const yamlProxy = enchat.generateYaml(values, secrets, ctxProxy);
+  const ALVO_052 = {
+    app: `ghcr.io/carlosmaximiliano-cloud/enchat:0.5.2${D}`,
+    pinfy: `ghcr.io/carlosmaximiliano-cloud/pinfy:0.5.2${D}`,
+    updater: `ghcr.io/carlosmaximiliano-cloud/enchat-updater:0.5.2${D}`,
+  };
+  const linhaImagemDoProxy = (y: string): string => {
+    const ls = y.split("\n");
+    const ini = ls.indexOf("  enchat-docker-proxy:");
+    return ls.slice(ini + 1).find((l) => /^ {4}image:/.test(l))!;
+  };
+
+  it("troca a imagem do proxy pela do updater (referência exata, com digest)", () => {
+    expect(linhaImagemDoProxy(yamlProxy)).toBe("    image: ghcr.io/enchainterno/enchat-updater:0.5.1");
+    const r = aplicarPatchCompose(yamlProxy, ALVO_052);
+    expect(r.mudancas.map((m) => m.servico)).toEqual(["enchat_app", "enchat_pinfy", "enchat_updater", "enchat-docker-proxy"]);
+    expect(r.mudancas.at(-1)).toEqual({ servico: "enchat-docker-proxy", de: "ghcr.io/enchainterno/enchat-updater:0.5.1", para: ALVO_052.updater });
+    expect(linhaImagemDoProxy(r.compose)).toBe(`    image: ${ALVO_052.updater}`);
+    // Fora as linhas image:, nada muda: comando, rede, socket e a política do proxy ficam.
+    const semImagem = (y: string) => y.split("\n").filter((l) => !/^ {4}image:/.test(l));
+    expect(semImagem(r.compose)).toEqual(semImagem(yamlProxy));
+    expect(r.compose.split("\n").filter((l) => /^ {4}image:/.test(l))).toHaveLength(5);
+  });
+
+  it("é idempotente com o proxy", () => {
+    const um = aplicarPatchCompose(yamlProxy, ALVO_052);
+    const dois = aplicarPatchCompose(um.compose, ALVO_052);
+    expect(dois.nadaAFazer).toBe(true);
+    expect(dois.compose).toBe(um.compose);
+  });
+
+  it("só o proxy atrás (arquivo gravado por um painel que não o conhecia): ainda há o que fazer", () => {
+    const soProxyAtras = aplicarPatchCompose(yamlProxy, ALVO_052).compose.replace(
+      `  enchat-docker-proxy:\n    image: ${ALVO_052.updater}`,
+      "  enchat-docker-proxy:\n    image: ghcr.io/enchainterno/enchat-updater:0.5.1"
+    );
+    const r = aplicarPatchCompose(soProxyAtras, ALVO_052, { inserirAdmin: false });
+    expect(r.nadaAFazer).toBe(false);
+    expect(r.mudancas).toEqual([{ servico: "enchat-docker-proxy", de: "ghcr.io/enchainterno/enchat-updater:0.5.1", para: ALVO_052.updater }]);
+  });
+
+  it("instalação sem proxy: nada muda no comportamento (3 serviços, nenhum proxy inventado)", () => {
+    const r = aplicarPatchCompose(yamlAntigo, ALVO_052);
+    expect(r.mudancas.map((m) => m.servico)).toEqual(["enchat_app", "enchat_pinfy", "enchat_updater"]);
+    expect(r.compose).not.toContain("enchat-docker-proxy");
+  });
+
+  it("updater abaixo da mínima do proxy: a linha do proxy NÃO regride (imagem sem o subcomando = crash-loop)", () => {
+    const r = aplicarPatchCompose(yamlProxy, ALVO_FULL); // updater 0.4.7
+    expect(r.mudancas.map((m) => m.servico)).not.toContain("enchat-docker-proxy");
+    expect(linhaImagemDoProxy(r.compose)).toBe("    image: ghcr.io/enchainterno/enchat-updater:0.5.1");
+  });
+
+  it("proxy com image interpolada ou duplicada aborta", () => {
+    const interp = yamlProxy.replace(
+      "  enchat-docker-proxy:\n    image: ghcr.io/enchainterno/enchat-updater:0.5.1",
+      "  enchat-docker-proxy:\n    image: ${IMG_PROXY}"
+    );
+    expect(interp).not.toBe(yamlProxy);
+    expect(() => aplicarPatchCompose(interp, ALVO_052)).toThrowError(expect.objectContaining({ codigo: "compose_inesperado" }));
+    const dup = yamlProxy.replace("    hostname: enchat-docker-proxy", "    image: x/y:1\n    hostname: enchat-docker-proxy");
+    expect(() => aplicarPatchCompose(dup, ALVO_052)).toThrowError(expect.objectContaining({ codigo: "compose_inesperado" }));
+  });
+});

@@ -8,7 +8,8 @@
 // for >= 0.4.7 — instalações antigas não têm essa proteção.
 //
 // Esta ação reescreve, no compose JÁ guardado no Portainer, só as três linhas
-// `image:` para o que está rodando agora (e acrescenta ENCHAT_ADMIN_EMAIL/
+// `image:` para o que está rodando agora — quatro quando a stack tem o
+// enchat-docker-proxy (R7/I5), que recebe a mesma imagem do sidecar — (e acrescenta ENCHAT_ADMIN_EMAIL/
 // ENCHAT_ADMIN_SENHA vazias se faltarem, para o reset de senha do suporte).
 // NÃO regenera o YAML: não toca em segredos, rede, labels nem em variáveis
 // que o cliente tenha editado. Ver ciclos de desenho em
@@ -26,6 +27,7 @@ import {
 } from "./portainer";
 import { limitesDoServicoOuNull } from "./compose-servico";
 import { semverMaiorOuIgual } from "./semver";
+import { enchatUsaDockerProxy } from "./stacks/enchat-docker-proxy";
 
 export const STACK_ENCHAT = "enchat";
 /** Primeira versão do sidecar com a vigília da stack (restauracao.go). */
@@ -124,7 +126,14 @@ export function sidecarTemVigilia(tagUpdater: string): boolean {
 
 // ── Patch cirúrgico do compose guardado ──────────────────────────────────
 
-export type Mudanca = { servico: "enchat_app" | "enchat_pinfy" | "enchat_updater"; de: string; para: string };
+export type Mudanca = {
+  servico: "enchat_app" | "enchat_pinfy" | "enchat_updater" | "enchat-docker-proxy";
+  de: string;
+  para: string;
+};
+
+/** Serviço do socket-proxy (R7/I5, stacks/enchat-docker-proxy.ts) no compose da stack. */
+const SERVICO_PROXY = "enchat-docker-proxy";
 export type ResultadoPatch = {
   compose: string;
   mudancas: Mudanca[];
@@ -157,6 +166,16 @@ export function aplicarPatchCompose(
     ["enchat_pinfy", alvo.pinfy],
     ["enchat_updater", alvo.updater],
   ];
+  // R7/I5: o enchat-docker-proxy (só nas stacks a partir de VERSAO_MIN_DOCKER_PROXY) roda a
+  // MESMA imagem do enchat_updater — a autoatualização do sidecar troca os dois juntos. Fixar o
+  // updater e deixar o proxy na versão da instalação faria um "Update the stack" com Re-pull
+  // devolver o único serviço com o docker.sock a uma versão velha. Ele acompanha o updater, com
+  // uma trava: se o updater em execução não traz o subcomando `docker-proxy` (abaixo da mínima),
+  // a linha do proxy fica como está — copiá-la daria uma imagem que entra em crash-loop.
+  if (limitesDoServicoOuNull(linhas, SERVICO_PROXY)) {
+    const tagUpdater = IMG.exec(alvo.updater)?.[3];
+    if (enchatUsaDockerProxy(tagUpdater)) pares.push([SERVICO_PROXY, alvo.updater]);
+  }
   for (const [servico, imagem] of pares) {
     const { ini, fim } = limitesDoServico(linhas, servico);
     const achadas: number[] = [];

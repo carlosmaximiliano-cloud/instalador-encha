@@ -26,7 +26,8 @@ import { desligarAuto, liberarLease, registrarResultado, tentarLease, tentarLeas
 
 // Mantém o arquivo da stack `enchat` (Portainer) IGUAL ao que está rodando, para
 // que "Update the stack" nunca volte versão nem edição. Escreve só as 3 linhas
-// `image:` (referência exata do spec, com digest) DIRETO no disco do Portainer —
+// `image:` (referência exata do spec, com digest; a do enchat-docker-proxy, quando
+// existe, recebe a do sidecar — ver aplicarPatchCompose) DIRETO no disco do Portainer —
 // sem redeploy, então nada reinicia (um PUT logo após uma atualização por fora
 // do YAML recriava sidecar/Pinfy; ver F0 em side-session-notes).
 //
