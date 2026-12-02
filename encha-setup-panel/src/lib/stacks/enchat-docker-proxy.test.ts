@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
 import { enchat } from "./enchat";
 import { VERSAO_MIN_DOCKER_PROXY, enchatUsaDockerProxy } from "./enchat-docker-proxy";
 import type { SwarmContext } from "./types";
@@ -78,6 +79,9 @@ describe("enchatUsaDockerProxy — o portão por versão", () => {
     expect(enchatUsaDockerProxy("beta")).toBe(false);
     expect(enchatUsaDockerProxy("beta-0123456789ab")).toBe(true);
     expect(enchatUsaDockerProxy("beta-xyz")).toBe(false);
+    // Auditoria: a gramática é EXATA (a mesma de fixar-versoes.ts) — nada de prefixo.
+    expect(enchatUsaDockerProxy("beta-0123456789abc")).toBe(false);
+    expect(enchatUsaDockerProxy("beta-0123456789AB")).toBe(false);
   });
 });
 
@@ -141,6 +145,65 @@ describe.each([
   it("não declara VERSAO_APLICADA_FILE nem ENV_FILE (Encha Setup segue sem arquivo de env)", () => {
     expect(yaml).not.toContain("VERSAO_APLICADA_FILE");
     expect(yaml).not.toContain("ENV_FILE");
+  });
+
+  // Auditoria (mutação): os `toContain` acima deixavam passar o proxy também na rede
+  // do Traefik (compartilhada com toda stack da VPS = qualquer contêiner dela chegaria
+  // ao socket), uma variável de política a mais (PROXY_MODO_COMPOSE afrouxa o proxy)
+  // e segredos montados nele (specDoProxyFixo nega Secrets = autoatualização do proxy
+  // morta). O serviço inteiro é contrato: comparado byte a byte.
+  it("o serviço do proxy é EXATAMENTE este (rede, volumes, env e deploy)", () => {
+    expect(proxy).toBe(
+      [
+        "  enchat-docker-proxy:",
+        "    image: ghcr.io/enchainterno/enchat-updater:0.5.1",
+        "    hostname: enchat-docker-proxy",
+        '    command: ["docker-proxy"]',
+        "    networks:",
+        "      - enchat_docker_net",
+        "    volumes:",
+        "      - /var/run/docker.sock:/var/run/docker.sock",
+        "    environment:",
+        '      PROXY_REPOS_PERMITIDOS: "ghcr.io/enchainterno,ghcr.io/carlosmaximiliano-cloud"',
+        '      PROXY_BINDS_PERMITIDOS: "/var/enchat/media,/var/enchat/updater"',
+        '      PROXY_SERVICOS_SWARM: "enchat_enchat_app,enchat_enchat_pinfy,enchat_enchat_updater,enchat_enchat-docker-proxy"',
+        '      PROXY_SERVICOS_COM_SOCKET: "enchat_enchat-docker-proxy"',
+        '      TZ: "America/Sao_Paulo"',
+        "    deploy:",
+        "      replicas: 1",
+        "      restart_policy:",
+        "        condition: any",
+        "      placement:",
+        "        constraints:",
+        "          - node.role == manager",
+        "",
+      ].join("\n")
+    );
+  });
+
+  // Os nomes da política vêm do Swarm (stack "enchat" + chave do serviço), não de uma
+  // lista solta: todo serviço que o updater troca entra; o Postgres (que ele nunca
+  // toca) fica de fora; os nomes que o próprio updater usa batem com a lista.
+  it("PROXY_SERVICOS_SWARM = stack + chave de cada serviço que o updater troca, sem o banco", () => {
+    const doc = parse(yaml) as {
+      services: Record<string, { environment?: Record<string, string>; networks?: string[] }>;
+      networks: Record<string, Record<string, unknown>>;
+    };
+    const chaves = Object.keys(doc.services);
+    expect([...chaves].sort()).toEqual(["enchat-docker-proxy", "enchat_app", "enchat_pinfy", "enchat_postgres", "enchat_updater"]);
+    const envProxy = doc.services["enchat-docker-proxy"].environment!;
+    const lista = envProxy.PROXY_SERVICOS_SWARM.split(",");
+    expect([...lista].sort()).toEqual(chaves.filter((k) => k !== "enchat_postgres").map((k) => `enchat_${k}`).sort());
+    const envUpd = doc.services.enchat_updater.environment!;
+    for (const nome of [envUpd.SWARM_SERVICE, envUpd.PINFY_SWARM_SERVICE, envUpd.UPDATER_PROXY_SWARM_SERVICE, "enchat_enchat_updater"]) {
+      expect(lista).toContain(nome);
+    }
+    expect(envProxy.PROXY_SERVICOS_COM_SOCKET).toBe(envUpd.UPDATER_PROXY_SWARM_SERVICE);
+    // Rede do proxy: só a interna, e nela só o updater e o proxy.
+    const naRede = chaves.filter((k) => (doc.services[k].networks ?? []).includes("enchat_docker_net"));
+    expect(naRede.sort()).toEqual(["enchat-docker-proxy", "enchat_updater"]);
+    expect(doc.services["enchat-docker-proxy"].networks).toEqual(["enchat_docker_net"]);
+    expect(doc.networks.enchat_docker_net).toEqual({ driver: "overlay", internal: true });
   });
 
   it("rede interna só entre updater e proxy; o proxy não entra em mais nenhuma rede", () => {
