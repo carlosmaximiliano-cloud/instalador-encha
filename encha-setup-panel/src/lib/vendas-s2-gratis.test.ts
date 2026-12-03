@@ -311,3 +311,18 @@ describe("GET /api/stacks/[id]/licenca — o wizard sabe se precisa parear", () 
     expect(r.status).toBe(404);
   });
 });
+
+// Trilha E (2026-12-03): 0.6.0 é a 1ª release do EnchaT Grátis com Grátis
+// automática e país no setup; a última estável é 0.5.x (pareamento).
+describe("versão mínima do EnchaT Grátis sem pareamento (definida pela trilha E)", () => {
+  it("é 0.6.0: 0.5.x pareia, 0.6.0 em diante pede a Grátis sozinho", async () => {
+    const { ENCHAT_VERSAO_MINIMA_GRATIS_LIVRE, enchatGratisLivre } = await import("./stacks/gratis-automatico");
+    expect(ENCHAT_VERSAO_MINIMA_GRATIS_LIVRE).toBe("0.6.0");
+    expect(enchatGratisLivre("0.5.1")).toBe(false);
+    expect(enchatGratisLivre("0.5.99")).toBe(false);
+    expect(enchatGratisLivre("0.6.0")).toBe(true);
+    expect(enchatGratisLivre("0.6.1")).toBe(true);
+    expect(enchatGratisLivre("1.0.0")).toBe(true);
+    expect(enchatGratisLivre("0.6.0-beta.1")).toBe(false);
+  });
+});
