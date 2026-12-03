@@ -213,6 +213,10 @@ describe("installStack (EnchaT) — Grátis automático pela versão da release"
     const { decryptSecret } = await import("./crypto");
     const row = getDb().prepare("SELECT encrypted_envs FROM stack_secrets WHERE stack_name = ?").get("enchat") as { encrypted_envs: string };
     expect(decryptSecret(row.encrypted_envs)).not.toContain("ENCHAT-GRATIS-AUTO-1");
+    // Nem no audit_log (lido por qualquer admin do painel): o ato fica, a chave não.
+    const audit = getDb().prepare("SELECT action, meta FROM audit_log").all() as { action: string; meta: string | null }[];
+    expect(audit.some((a) => a.action === "license.gratis")).toBe(true);
+    expect(JSON.stringify(audit)).not.toContain("ENCHAT-GRATIS-AUTO-1");
   });
 
   it("release abaixo da mínima, sem chave nem pareamento: recusa com 400 licenca_obrigatoria, sem pedir Grátis, sem pull, sem deploy", async () => {
@@ -289,6 +293,17 @@ describe("GET /api/stacks/[id]/licenca — o wizard sabe se precisa parear", () 
       throw new Error("rede");
     });
     expect(r.body).toEqual({ modo: "pareamento" });
+  });
+
+  it("sem sessão → 401, sem consultar a release", async () => {
+    const release = vi.fn(async () => ({}));
+    vi.doMock("@/lib/session", () => ({ readSession: vi.fn(async () => null) }));
+    vi.doMock("@/lib/locale", async (orig) => ({ ...(await orig<typeof import("@/lib/locale")>()), resolveLocale: vi.fn(async () => "pt") }));
+    vi.doMock("@/lib/release-info", async (orig) => ({ ...(await orig<typeof import("@/lib/release-info")>()), fetchLatestReleaseCached: release }));
+    const { GET } = await import("@/app/api/stacks/[id]/licenca/route");
+    const res = await GET(new Request("http://p/api/stacks/enchat/licenca"), { params: Promise.resolve({ id: "enchat" }) });
+    expect(res.status).toBe(401);
+    expect(release).not.toHaveBeenCalled();
   });
 
   it("stack sem pareamento nem Grátis automático → 404", async () => {
