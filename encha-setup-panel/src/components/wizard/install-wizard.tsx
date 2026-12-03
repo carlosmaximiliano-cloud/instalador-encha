@@ -108,6 +108,33 @@ export function InstallWizard({ stack, open, onClose, onInstalled, csrfToken, sw
     if (!open) setState({ kind: "form" });
   }, [open]);
 
+  // vendas S2 — stack com pareamento: pergunta ao painel se a licença Grátis
+  // sai sozinha na instalação (release >= versão mínima). Até a resposta, nem
+  // o card de pareamento é montado (ele abriria uma sessão no Console à toa)
+  // nem o Instalar é liberado. Falha ou resposta estranha = pareamento.
+  const [modoLicenca, setModoLicenca] = useState<"verificando" | "gratis_automatico" | "pareamento">(
+    stack.pairing ? "verificando" : "pareamento"
+  );
+  useEffect(() => {
+    if (!stack.pairing || !open) return;
+    let vivo = true;
+    setModoLicenca("verificando");
+    (async () => {
+      let modo: "gratis_automatico" | "pareamento" = "pareamento";
+      try {
+        const res = await fetch(`/api/stacks/${encodeURIComponent(stack.id)}/licenca`);
+        if (res?.ok && (await res.json())?.modo === "gratis_automatico") modo = "gratis_automatico";
+      } catch {
+        /* cai no pareamento */
+      }
+      if (vivo) setModoLicenca(modo);
+    })();
+    return () => {
+      vivo = false;
+    };
+  }, [stack.id, stack.pairing, open]);
+  const pareamentoAtivo = !!stack.pairing && modoLicenca === "pareamento";
+
   // Ao desmontar, nenhuma consulta agendada pode disparar.
   useEffect(() => {
     const timers = timersDns.current;
@@ -137,7 +164,10 @@ export function InstallWizard({ stack, open, onClose, onInstalled, csrfToken, sw
   // vez de deixar chegar lá. form.watch re-renderiza quando o pareamento
   // confirma (LicensePairing faz form.setValue no sessionField).
   const semLicenca =
-    !!stack.pairing && !form.watch(stack.pairing.sessionField) && !form.watch(stack.pairing.targetField);
+    !!stack.pairing &&
+    modoLicenca !== "gratis_automatico" &&
+    !form.watch(stack.pairing.sessionField) &&
+    !form.watch(stack.pairing.targetField);
 
   // Campos que a mesma regra pura do servidor (validacao-campos.ts) recusaria.
   // Derivado de forma SÍNCRONA de form.watch — não de formState.isValid, que é
@@ -303,7 +333,19 @@ export function InstallWizard({ stack, open, onClose, onInstalled, csrfToken, sw
             {groups.map((g) => (
               <div key={g} className="space-y-3">
                 <div className="text-xs uppercase tracking-wide text-muted-foreground font-semibold">{g}</div>
-                {stack.pairing && grupoDoPareamento === g && (
+                {stack.pairing && grupoDoPareamento === g && modoLicenca === "verificando" && (
+                  <p role="status" className="text-xs text-muted-foreground flex items-center gap-2">
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    {t.verificandoLicenca}
+                  </p>
+                )}
+                {stack.pairing && grupoDoPareamento === g && modoLicenca === "gratis_automatico" && (
+                  <div role="status" className="rounded-md border border-primary/40 bg-primary/10 p-3 flex gap-2">
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-primary mt-0.5" />
+                    <p className="text-xs">{t.licencaGratisAutomatica}</p>
+                  </div>
+                )}
+                {stack.pairing && grupoDoPareamento === g && pareamentoAtivo && (
                   <LicensePairing stackId={stack.id} csrfToken={csrfToken} spec={stack.pairing} form={form} />
                 )}
                 {stack.fields

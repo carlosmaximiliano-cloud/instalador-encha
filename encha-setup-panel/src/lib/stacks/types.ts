@@ -214,6 +214,24 @@ export type EmailActivationSpec = {
 };
 
 /**
+ * Licença Grátis pedida pelo próprio painel (vendas S2/S3) — POST
+ * /api/v1/vendas/gratis do Console, sem chave e sem pareamento. Usada quando o
+ * formulário não trouxe chave (`targetField`) nem pareamento confirmado E
+ * `versaoOk(release.imageTag)` (ausente = sempre). A chave devolvida é
+ * injetada em `targetField` (transiente) e segue para o pull privado e o env.
+ * Exige `release` e `appHostname` (o fingerprint mandado é o que o app vai
+ * calcular). Ver installer.ts e vendas-gratis.ts.
+ */
+export type GratisAutomaticoSpec = {
+  consoleBaseUrl: string;
+  produto: "enchat" | "pinfy";
+  /** Só no EnchaT. */
+  edicao?: "free" | "full";
+  targetField: string;
+  versaoOk?: (imageTag: string | undefined) => boolean;
+};
+
+/**
  * Todas as categorias possíveis de uma stack — fonte da verdade única, usada
  * tanto pelo schema de `StackDefinition.category` abaixo quanto pelo rótulo
  * exibido na UI (ver category-labels.ts, que exige um rótulo por categoria
@@ -337,6 +355,8 @@ export type StackDefinition = {
    * a stack não oferece esse fluxo (chave só manual/pairing).
    */
   emailActivation?: EmailActivationSpec;
+  /** Licença Grátis pedida pelo painel (vendas S2/S3) — ver GratisAutomaticoSpec. */
+  gratisAutomatico?: GratisAutomaticoSpec;
   /**
    * Hostname do CONTAINER do app desta stack (nunca o hostname da VPS) —
    * é o segundo argumento de fingerprintEnchat(machineId, hostname)

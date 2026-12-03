@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import { ENCHAT_APP_HOSTNAME } from "../enchat-fingerprint";
 import { campoPais, campoPaisI18n, zPais } from "./campo-pais";
 import { paisValido } from "../paises";
+import { enchatGratisLivre } from "./gratis-automatico";
 import { enchatUsaDockerProxy } from "./enchat-docker-proxy";
 import { LABEL_RECURSOS_ENCHAT, RECURSO_SEGREDOS_ARQUIVO, enchatPortaoSegredos, enchatUsaSegredos } from "./enchat-segredos";
 import {
@@ -225,11 +226,12 @@ const schema = z
     // vendas S1: país da instalação (contrato vendas-v1) — vai no
     // vendas/gratis/pair/start e no env do app (ENCHAT_PAIS).
     pais: zPais,
-  })
-  .refine((v) => !!v.chave_licenca || !!v.licenca_pareamento_id, {
-    message: "Gere sua licença EnchaT Grátis pelo pareamento acima, ou informe uma chave existente.",
-    path: ["chave_licenca"],
   });
+// vendas S2: "precisa de chave ou pareamento" saiu do schema. Quem decide é o
+// installer, DEPOIS de saber a versão a instalar: >= a mínima do Grátis livre,
+// o próprio painel pede a licença Grátis (gratisAutomatico abaixo); abaixo,
+// sem chave nem pareamento, a instalação é recusada (LicencaObrigatoriaError)
+// com a mesma mensagem de antes.
 
 export const enchat: StackDefinition = {
   id: "enchat",
@@ -298,6 +300,17 @@ export const enchat: StackDefinition = {
     targetField: "chave_licenca",
     sessionField: "licenca_pareamento_id",
     group: "Licença",
+  },
+
+  // vendas S2: a partir da versão mínima do Grátis livre, sem pareamento — o
+  // painel pede a licença Grátis ao Console (vendas/gratis) e o wizard nem
+  // mostra o card de pareamento (rota /api/stacks/[id]/licenca).
+  gratisAutomatico: {
+    consoleBaseUrl: CONSOLE_BASE_URL,
+    produto: "enchat",
+    edicao: "free",
+    targetField: "chave_licenca",
+    versaoOk: (tag) => enchatGratisLivre(tag),
   },
 
   registryAuth: {
