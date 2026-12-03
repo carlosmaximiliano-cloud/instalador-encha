@@ -95,9 +95,10 @@
       "id": "VS-03",
       "vertente": "a",
       "severidade": "media",
-      "status": "aberto",
+      "status": "corrigido",
       "titulo": "O pais mandado no pair/start e o do formulario quando o card abre, nao a escolha final",
-      "detalhe": "LicensePairing chama iniciar() no mount e le form.getValues('pais') nesse instante. O card fica no topo do grupo Licenca e o campo Pais embaixo. Em pt, sai a sugestao BR mesmo que o usuario troque depois para PT. Em en/es, sai sem pais. A retomada (sessao 'aberto') nao reenvia, e o installer nao manda o pais por outro caminho no fluxo de pareamento. Resultado: licenca com pais errado ou sem pais (ofertas de Outros), enquanto o ENCHAT_PAIS do YAML tem a escolha certa. Com a minima em 99.0.0, toda instalacao de EnchaT pelo painel usa pareamento. O teste 'pair/start manda o pais escolhido no formulario' so cobre o default. Correcao pede decisao de UX: pais antes do card, montar o pareamento so com pais valido e reiniciar a sessao (novo:true) quando o pais muda antes da confirmacao, lembrando o limite de 5 pair/start por fingerprint por hora. O Console (claude/vendas-console-537052) ainda nao le pais no pair/start."
+      "detalhe": "LicensePairing chama iniciar() no mount e le form.getValues('pais') nesse instante. O card fica no topo do grupo Licenca e o campo Pais embaixo. Em pt, sai a sugestao BR mesmo que o usuario troque depois para PT. Em en/es, sai sem pais. A retomada (sessao 'aberto') nao reenvia, e o installer nao manda o pais por outro caminho no fluxo de pareamento. Resultado: licenca com pais errado ou sem pais (ofertas de Outros), enquanto o ENCHAT_PAIS do YAML tem a escolha certa. Com a minima em 99.0.0, toda instalacao de EnchaT pelo painel usa pareamento. O teste 'pair/start manda o pais escolhido no formulario' so cobre o default. Correcao pede decisao de UX: pais antes do card, montar o pareamento so com pais valido e reiniciar a sessao (novo:true) quando o pais muda antes da confirmacao, lembrando o limite de 5 pair/start por fingerprint por hora. O Console (claude/vendas-console-537052) ainda nao le pais no pair/start.",
+      "correcao": "Decisao do Carlos: 'Pais antes do card'. Corrigido depois da auditoria, no commit 'vendas S/VS-03' (ver notas_pos_auditoria)."
     },
     {
       "id": "VS-04",
@@ -314,10 +315,10 @@
     "depois": "28/28 nao equivalentes mortas, mais a M29 da correcao"
   },
   "pendencias": [
-    "VS-03: o pais do pair/start e o do formulario quando o card abre. Precisa de decisao de UX (ordem pais/card, reinicio com novo:true) e de o Console ler pais no pair/start.",
+    "VS-03 (lado do Console): o Console (claude/vendas-console-537052) ainda nao le pais no pair/start. O painel ja manda o pais escolhido.",
+    "VS-03 (residual): reabrir o modal com o pais diferente do da sessao 'aberto' retoma a sessao antiga (o 1o pair/start depois de montar nao manda novo:true). Trocar o pais com o modal aberto recomeca certo.",
     "VS-07: ENCHAT_PAIS no ENCHAT GRATIS/swarm/docker-stack.yaml (repo ENCHAT).",
-    "Ja conhecidas: versao minima provisoria 99.0.0 (trilha E); secondary.sh sem opcao 88 (Pinfy so pelo painel); PINFY_CHAVE em texto no env (o update rele a chave); install_id do painel derivado do fingerprint, podendo diferir do que o app geraria sozinho.",
-    "Worktree: .next/types tem restos de uma pagina src/app/zz-preview-pais que nao esta no commit. Por isso npx tsc --noEmit falha na arvore de trabalho (TS2307). Na arvore commitada passa. Apagar o .next do worktree antes de rodar o gate la."
+    "Ja conhecidas: secondary.sh sem opcao 88 (Pinfy so pelo painel); PINFY_CHAVE em texto no env (o update rele a chave); install_id do painel derivado do fingerprint, podendo diferir do que o app geraria sozinho."
   ],
   "gates": {
     "commitado_via_git_archive": "HEAD 3c97ed1 extraido em scratchpad/auditoria3, node_modules por symlink",
@@ -332,5 +333,56 @@
   "nao_feito": [
     "Sem push, PR, tag, bump, imagem ou deploy. Nenhum arquivo de versao tocado.",
     "Nenhuma instalacao real (Swarm/Portainer/Console). A coerencia com o app foi conferida lendo o Pinfy (env.ts, segredo.ts, fingerprint.ts, container.ts) e o ENCHAT (config.go)."
+  ],
+  "notas_pos_auditoria": [
+    {
+      "data": "2026-12-03",
+      "commit": "8d4e89a",
+      "nota": "Versao minima do EnchaT Gratis sem pareamento = 0.6.0 (confirmada pela trilha E), no lugar do 99.0.0 provisorio. Teste fixa 0.5.x -> pareamento e 0.6.0+ -> Gratis automatica."
+    },
+    {
+      "data": "2026-12-03",
+      "commit": "vendas S/VS-03 (commit seguinte ao 8d4e89a)",
+      "nota": "VS-03 corrigido conforme decisao do Carlos ('Pais antes do card'). No grupo do pareamento o campo Pais vem antes do card. Sem pais valido, nenhum pair/start: o wizard mostra 'Escolha o pais acima para gerar o codigo de pareamento.' (pt/en/es) e o Instalar fica bloqueado. Com pais, o pair/start leva o pais escolhido. Trocar o pais recomeca com novo:true e o pais novo, e limpa a sessao confirmada. Voltar para 'Escolha o pais' para o poll e limpa a sessao. Resposta atrasada de um pair/start do pais antigo e descartada. Cada troca de pais gasta 1 das 5 tentativas por hora por fingerprint do Console.",
+      "testes": "encha-setup-panel/src/components/wizard/install-wizard-pais-pareamento.test.tsx (6 testes, falhavam antes da correcao)",
+      "mutacoes": [
+        {
+          "id": "M30",
+          "mutacao": "card de volta antes do campo Pais",
+          "resultado": "morta"
+        },
+        {
+          "id": "M31",
+          "mutacao": "troca de pais sem novo:true",
+          "resultado": "morta"
+        },
+        {
+          "id": "M32",
+          "mutacao": "sem pais valido o pareamento comeca mesmo assim",
+          "resultado": "morta"
+        },
+        {
+          "id": "M33",
+          "mutacao": "sem descarte da resposta atrasada do pais antigo",
+          "resultado": "morta (teste acrescentado depois de ela sobreviver)"
+        }
+      ],
+      "gates": {
+        "tsc_noEmit": "exit 0",
+        "vitest": "91 arquivos, 1253 passaram, 6 pulados",
+        "npm_run_build": "exit 0",
+        "tests_run_all": "19 passaram, 0 falharam",
+        "bash_n": "ok",
+        "i18n_check_parity": "ok",
+        "lint": "nao rodado (next lint nao configurado)"
+      },
+      "capturas": [
+        "auditorias/vendas-s-ux/vs03-1280-sem-pais.jpg",
+        "auditorias/vendas-s-ux/vs03-1280-pais-antes-do-card.jpg",
+        "auditorias/vendas-s-ux/vs03-1280-troca-de-pais.jpg",
+        "auditorias/vendas-s-ux/vs03-375-sem-pais.jpg",
+        "auditorias/vendas-s-ux/vs03-375-pais-antes-do-card.jpg"
+      ]
+    }
   ]
 }

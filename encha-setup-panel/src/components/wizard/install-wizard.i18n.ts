@@ -33,6 +33,7 @@ export type InstallWizardText = {
   paisEscolha: string;
   /** vendas S2 — EnchaT Grátis sem pareamento (release >= versão mínima). */
   verificandoLicenca: string;
+  escolhaPaisParaParear: string;
   licencaGratisAutomatica: string;
   servidorRecusouDados: string;
   erroDeRede: string;
@@ -74,6 +75,7 @@ export const installWizardText: Record<Locale, InstallWizardText> = {
     paisTodos: "Todos os países",
     paisEscolha: "Escolha o país",
     verificandoLicenca: "Verificando a versão a instalar…",
+    escolhaPaisParaParear: "Escolha o país acima para gerar o código de pareamento.",
     licencaGratisAutomatica: "A licença Grátis é criada sozinha na instalação. Não precisa de WhatsApp nem CPF.",
     servidorRecusouDados: "O servidor recusou estes dados:",
     erroDeRede: "Erro de rede",
@@ -116,6 +118,7 @@ export const installWizardText: Record<Locale, InstallWizardText> = {
     paisTodos: "All countries",
     paisEscolha: "Choose the country",
     verificandoLicenca: "Checking the version to install…",
+    escolhaPaisParaParear: "Choose the country above to generate the pairing code.",
     licencaGratisAutomatica: "The Free license is created automatically during installation. No WhatsApp or tax ID needed.",
     servidorRecusouDados: "The server rejected this data:",
     erroDeRede: "Network error",
@@ -158,6 +161,7 @@ export const installWizardText: Record<Locale, InstallWizardText> = {
     paisTodos: "Todos los países",
     paisEscolha: "Elija el país",
     verificandoLicenca: "Verificando la versión a instalar…",
+    escolhaPaisParaParear: "Elige el país arriba para generar el código de emparejamiento.",
     licencaGratisAutomatica: "La licencia Gratis se crea sola durante la instalación. No necesita WhatsApp ni documento.",
     servidorRecusouDados: "El servidor rechazó estos datos:",
     erroDeRede: "Error de red",
