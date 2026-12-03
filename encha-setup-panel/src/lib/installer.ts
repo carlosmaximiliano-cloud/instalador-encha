@@ -26,6 +26,8 @@ import { APP_VERSION } from "./version";
 import type { SwarmContext, GeneratedSecret, StackDefinition } from "./stacks/types";
 import type { Locale } from "./locale-shared";
 import { errosDeCampoDoServidor, type ErroDeCampo } from "./validacao-campos";
+import { paisValido } from "./paises";
+import { CAMPO_PAIS } from "./stacks/campo-pais";
 
 // resolverAppHostname é o ÚNICO ponto que os dois call sites de
 // getOrCreateMachineId/fingerprintEnchat usam pra obter o hostname (Ciclo
@@ -339,6 +341,11 @@ export async function installStack(input: InstallInput): Promise<InstallResult> 
     };
   }
 
+  // vendas S1: país da instalação, se a stack tem o campo (o schema já
+  // validou contra a lista do contrato). Vai ao Console em tracker/ativar e
+  // vendas/gratis; o env do app sai do próprio generateYaml.
+  const paisDaInstalacao = paisValido(parsed.data[CAMPO_PAIS]) ? (parsed.data[CAMPO_PAIS] as string) : undefined;
+
   try {
     // Pareamento self-service de licença (Fase 4): se a stack declara
     // `pairing` e o form mandou uma sessão confirmada, a chave e o
@@ -429,7 +436,8 @@ export async function installStack(input: InstallInput): Promise<InstallResult> 
           def.emailActivation.consoleBaseUrl,
           email,
           fingerprint,
-          APP_VERSION
+          APP_VERSION,
+          ...(paisDaInstalacao ? [paisDaInstalacao] : [])
         );
         parsed.data[def.emailActivation.targetField] = chave;
         ativacaoMachineId = machineId;

@@ -2,6 +2,8 @@ import { z } from "zod";
 import { type DockerSecretSpec, type StackDefinition, type SwarmContext, fqdn } from "./types";
 import { randomBytes } from "node:crypto";
 import { ENCHAT_APP_HOSTNAME } from "../enchat-fingerprint";
+import { campoPais, campoPaisI18n, zPais } from "./campo-pais";
+import { paisValido } from "../paises";
 import { enchatUsaDockerProxy } from "./enchat-docker-proxy";
 import { LABEL_RECURSOS_ENCHAT, RECURSO_SEGREDOS_ARQUIVO, enchatPortaoSegredos, enchatUsaSegredos } from "./enchat-segredos";
 import {
@@ -200,6 +202,14 @@ function blocoSegredosTopo(usar: boolean, ativasTodas: ChaveSegredo[], versao: s
   return blocoSegredosTopoComum(ativasTodas.map((c) => ({ base: baseSegredo(c), nome: nomeVersionadoSegredo(c, versao) })));
 }
 
+// País da instalação (vendas S1): só informativo para o app — o país da
+// licença já foi ao Console na instalação (vendas/gratis ou pair/start) e o
+// app nunca troca. Sem país (só nos testes antigos de YAML; o schema o exige)
+// a linha não sai, e o YAML é byte a byte o de antes.
+function linhaPais(pais: unknown): string {
+  return paisValido(pais) ? `\n      ENCHAT_PAIS: "${pais}"` : "";
+}
+
 const schema = z
   .object({
     url_enchat: fqdn,
@@ -212,6 +222,9 @@ const schema = z
     // pareamento confirma — nunca digitado pelo usuário. 32 hex = mesmo
     // formato de id de license_pairings (pairing-store.ts).
     licenca_pareamento_id: z.string().regex(/^[0-9a-f]{32}$/).optional(),
+    // vendas S1: país da instalação (contrato vendas-v1) — vai no
+    // vendas/gratis/pair/start e no env do app (ENCHAT_PAIS).
+    pais: zPais,
   })
   .refine((v) => !!v.chave_licenca || !!v.licenca_pareamento_id, {
     message: "Gere sua licença EnchaT Grátis pelo pareamento acima, ou informe uma chave existente.",
@@ -319,6 +332,7 @@ export const enchat: StackDefinition = {
       group: "Licença",
       helpText: "Só preencha se já tiver uma chave emitida — pule esta se estiver usando o pareamento acima. Não é gravada em disco.",
     },
+    campoPais("Licença"),
   ],
   schema,
   generateSecrets: () => [
@@ -432,7 +446,7 @@ ${env("PINFY_DB_PASSWORD", "pinfy_db_password", "app", secrets.pinfy_db_password
       PUBLIC_BASE_URL: "https://${domain}"
       MEDIA_DIR: "/data/media"
       LICENSE_SERVER_URL: "${CONSOLE_BASE_URL}"
-      ENCHAT_CANAL: "stable"
+      ENCHAT_CANAL: "stable"${linhaPais(v.pais)}
 ${env("ENCHAT_MASTER_KEY", "master_key", "app", secrets.enchat_master_key)}
 ${env("ENCHAT_SETUP_TOKEN", "setup_token", "app", secrets.enchat_setup_token)}
       ENCHAT_MACHINE_ID: "${san(ctx.machineId ?? "")}"
@@ -654,6 +668,7 @@ ${proxy ? `  # Só o enchat_updater e o enchat-docker-proxy. Não "attachable": 
           helpText:
             "Only fill this in if you already have an issued key — skip it if you're using the pairing above. It isn't saved to disk.",
         },
+        pais: campoPaisI18n({ en: "License", es: "Licencia" }).en,
       },
       secretLabels: {
         enchat_master_key: "EnchaT master key (enchat_master_key)",
@@ -675,6 +690,7 @@ ${proxy ? `  # Só o enchat_updater e o enchat-docker-proxy. Não "attachable": 
           helpText:
             "Complete esto solo si ya tiene una clave emitida — omítalo si está usando el emparejamiento de arriba. No se guarda en disco.",
         },
+        pais: campoPaisI18n({ en: "License", es: "Licencia" }).es,
       },
       secretLabels: {
         enchat_master_key: "Clave maestra de EnchaT (enchat_master_key)",

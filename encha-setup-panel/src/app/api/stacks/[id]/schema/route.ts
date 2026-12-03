@@ -4,6 +4,7 @@ import { getStack } from "@/lib/stacks/registry";
 import { stackDescription, stackFieldText } from "@/lib/stacks/i18n-resolve";
 import { resolveLocale } from "@/lib/locale";
 import { apiError, unauthenticatedResponse } from "@/lib/api-error";
+import { paisSugerido } from "@/lib/pais-instalacao";
 
 const ERROS = {
   stack_desconhecida: { pt: "Stack desconhecida", en: "Unknown stack", es: "Stack desconocida" },
@@ -25,7 +26,15 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
     // resolvidos no locale da requisição — o cliente nunca vê `i18n`, só o
     // texto final (mesmo padrão de apiError: resolução sempre no servidor).
     description: stackDescription(def, locale),
-    fields: def.fields.map((f) => ({ ...f, ...stackFieldText(def, f, locale) })),
+    // vendas S1: o campo País nasce com a sugestão — o que a CLI gravou em
+    // encha_pais, senão o idioma (pt → BR). Sem sugestão, fica vazio e o
+    // wizard exige a escolha.
+    fields: def.fields.map((f) => {
+      const campo = { ...f, ...stackFieldText(def, f, locale) };
+      if (f.kind !== "country") return campo;
+      const sugestao = paisSugerido(locale);
+      return sugestao ? { ...campo, default: sugestao } : campo;
+    }),
     // Só o subconjunto que a UI precisa pra saber quais campos do form o
     // componente de pareamento preenche — consoleBaseUrl/edicao ficam só no
     // servidor (installer.ts e as rotas /api/license/pair/*), o browser

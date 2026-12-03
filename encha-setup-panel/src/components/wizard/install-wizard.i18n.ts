@@ -27,6 +27,13 @@ export type InstallWizardText = {
   detalheMensagem: string;
   detalheCausa: string;
   corrijaCamposParaInstalar: string;
+  /** vendas S1 — grupos e opção vazia do seletor de país (UX.md › País). */
+  paisMaisUsados: string;
+  paisTodos: string;
+  paisEscolha: string;
+  /** vendas S2 — EnchaT Grátis sem pareamento (release >= versão mínima). */
+  verificandoLicenca: string;
+  licencaGratisAutomatica: string;
   servidorRecusouDados: string;
   erroDeRede: string;
   dnsNaoResolve: string;
@@ -63,6 +70,11 @@ export const installWizardText: Record<Locale, InstallWizardText> = {
     detalheMensagem: "Mensagem",
     detalheCausa: "Causa",
     corrijaCamposParaInstalar: "Preencha e corrija os campos acima para poder instalar.",
+    paisMaisUsados: "Mais usados",
+    paisTodos: "Todos os países",
+    paisEscolha: "Escolha o país",
+    verificandoLicenca: "Verificando a versão a instalar…",
+    licencaGratisAutomatica: "A licença Grátis é criada sozinha na instalação. Não precisa de WhatsApp nem CPF.",
     servidorRecusouDados: "O servidor recusou estes dados:",
     erroDeRede: "Erro de rede",
     dnsNaoResolve:
@@ -100,6 +112,11 @@ export const installWizardText: Record<Locale, InstallWizardText> = {
     detalheMensagem: "Message",
     detalheCausa: "Cause",
     corrijaCamposParaInstalar: "Fill in and fix the fields above to be able to install.",
+    paisMaisUsados: "Most used",
+    paisTodos: "All countries",
+    paisEscolha: "Choose the country",
+    verificandoLicenca: "Checking the version to install…",
+    licencaGratisAutomatica: "The Free license is created automatically during installation. No WhatsApp or tax ID needed.",
     servidorRecusouDados: "The server rejected this data:",
     erroDeRede: "Network error",
     dnsNaoResolve:
@@ -137,6 +154,11 @@ export const installWizardText: Record<Locale, InstallWizardText> = {
     detalheMensagem: "Mensaje",
     detalheCausa: "Causa",
     corrijaCamposParaInstalar: "Complete y corrija los campos de arriba para poder instalar.",
+    paisMaisUsados: "Más usados",
+    paisTodos: "Todos los países",
+    paisEscolha: "Elija el país",
+    verificandoLicenca: "Verificando la versión a instalar…",
+    licencaGratisAutomatica: "La licencia Gratis se crea sola durante la instalación. No necesita WhatsApp ni documento.",
     servidorRecusouDados: "El servidor rechazó estos datos:",
     erroDeRede: "Error de red",
     dnsNaoResolve:

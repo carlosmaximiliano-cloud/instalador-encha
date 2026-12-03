@@ -8,8 +8,10 @@
 // stacks/encha-tracker.ts) continua lá — esta é uma CÓPIA espelhada, amarrada
 // por regras-campos.test.ts (equivalência sobre o registro inteiro).
 import type { Locale } from "./locale-shared";
+import { paisValido } from "./paises";
 
-export type RegraCampo = "senha_forte" | "senha_forte_yaml" | "senha_forte_texto";
+// "pais" (vendas S1): código exato da lista do contrato vendas-v1 (./paises).
+export type RegraCampo = "senha_forte" | "senha_forte_yaml" | "senha_forte_texto" | "pais";
 
 export type CodigoFalha =
   | "obrigatorio"
@@ -19,7 +21,8 @@ export type CodigoFalha =
   | "numero"
   | "simbolo"
   | "caractere_proibido"
-  | "caractere_proibido_texto";
+  | "caractere_proibido_texto"
+  | "pais_invalido";
 
 // Aspas duplas, crase, barra invertida e quebra de linha — a mesma recusa de
 // SENHA_CARACTERES_PROIBIDOS (stacks/encha-tracker.ts), onde está o porquê de
@@ -42,6 +45,7 @@ export const MENSAGENS_VALIDACAO: Record<Locale, Record<CodigoFalha, string>> = 
     simbolo: "Inclua um símbolo",
     caractere_proibido: "A senha não pode conter aspas duplas, crase, barra invertida (\\) nem quebra de linha.",
     caractere_proibido_texto: "A senha não pode conter $, aspas simples ('), espaços nem quebras de linha.",
+    pais_invalido: "Escolha um país da lista.",
   },
   en: {
     obrigatorio: "Required field",
@@ -52,6 +56,7 @@ export const MENSAGENS_VALIDACAO: Record<Locale, Record<CodigoFalha, string>> = 
     simbolo: "Include a symbol",
     caractere_proibido: "The password cannot contain double quotes, backticks, backslashes (\\) or line breaks.",
     caractere_proibido_texto: "The password cannot contain $, single quotes ('), spaces or line breaks.",
+    pais_invalido: "Choose a country from the list.",
   },
   es: {
     obrigatorio: "Campo obligatorio",
@@ -63,6 +68,7 @@ export const MENSAGENS_VALIDACAO: Record<Locale, Record<CodigoFalha, string>> = 
     caractere_proibido:
       "La contraseña no puede contener comillas dobles, acentos graves, barras invertidas (\\) ni saltos de línea.",
     caractere_proibido_texto: "La contraseña no puede contener $, comillas simples ('), espacios ni saltos de línea.",
+    pais_invalido: "Elija un país de la lista.",
   },
 };
 
@@ -70,6 +76,7 @@ export type CampoValidavel = { name: string; kind: string; optional?: boolean; r
 
 // Ordem dos códigos é fixa: é a ordem em que o servidor sempre devolveu.
 export function falhasDaRegra(regra: RegraCampo, valor: string): CodigoFalha[] {
+  if (regra === "pais") return paisValido(valor) ? [] : ["pais_invalido"];
   const falhas: CodigoFalha[] = [];
   if (valor.length < 12) falhas.push("min_12");
   if (!/[A-Z]/.test(valor)) falhas.push("maiuscula");

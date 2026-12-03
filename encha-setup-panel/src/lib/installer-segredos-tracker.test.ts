@@ -159,7 +159,7 @@ async function preparar(opts: { swarm: Swarm; tagRef: { atual: string } }) {
   const instalar = (senha: string) =>
     installStack({
       stackId: "encha-tracker",
-      values: { dominio_tracker: "tracker.exemplo.com", email_ativacao: "dono@exemplo.com", senha_admin: senha },
+      values: { dominio_tracker: "tracker.exemplo.com", email_ativacao: "dono@exemplo.com", senha_admin: senha, pais: "BR" },
       swarmCtx: ctx,
       token: "tok",
       user: "tester",

@@ -13,6 +13,7 @@ import { useDict } from "@/lib/i18n/use-dict";
 import { installWizardText } from "./install-wizard.i18n";
 import { useLocale } from "@/components/locale-provider";
 import { falhasDoCampo, mensagens, type RegraCampo } from "@/lib/validacao-campos";
+import { opcoesDePais } from "@/lib/paises";
 // Só o tipo: o componente cliente não puxa zod nem node.
 import type { EstadoDns } from "@/lib/dns-check";
 
@@ -336,6 +337,41 @@ export function InstallWizard({ stack, open, onClose, onInstalled, csrfToken, sw
                             <span className="text-sm">{f.label}</span>
                           </label>
                           {erroEl}
+                        </div>
+                      );
+                    }
+                    if (f.kind === "country") {
+                      // vendas S1 — seletor de país (UX.md › País): grupos
+                      // "Mais usados" e "Todos os países", nomes por
+                      // Intl.DisplayNames no idioma da tela. Valor = ISO-2 exato.
+                      const opcoes = opcoesDePais(locale);
+                      return (
+                        <div key={f.name} className="space-y-1.5">
+                          <Label htmlFor={f.name}>{f.label}</Label>
+                          <select
+                            id={f.name}
+                            {...form.register(f.name, regrasDoCampo(f))}
+                            {...erroProps}
+                            className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            <option value="">{t.paisEscolha}</option>
+                            <optgroup label={t.paisMaisUsados}>
+                              {opcoes.maisUsados.map((o) => (
+                                <option key={`m-${o.codigo}`} value={o.codigo}>
+                                  {o.nome}
+                                </option>
+                              ))}
+                            </optgroup>
+                            <optgroup label={t.paisTodos}>
+                              {opcoes.todos.map((o) => (
+                                <option key={`t-${o.codigo}`} value={o.codigo}>
+                                  {o.nome}
+                                </option>
+                              ))}
+                            </optgroup>
+                          </select>
+                          {erroEl}
+                          {f.helpText && <p className="text-xs text-muted-foreground">{f.helpText}</p>}
                         </div>
                       );
                     }

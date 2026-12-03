@@ -3,7 +3,8 @@ import type { ReleaseInfo } from "../release-info";
 import type { Locale } from "../locale-shared";
 import { falhasDaRegra, mensagens, type RegraCampo } from "../validacao-campos";
 
-export type FieldKind = "text" | "domain" | "email" | "password" | "username" | "port" | "checkbox" | "slug";
+// "country" (vendas S1): seletor de país do wizard — ver stacks/campo-pais.ts.
+export type FieldKind = "text" | "domain" | "email" | "password" | "username" | "port" | "checkbox" | "slug" | "country";
 
 export type StackField = {
   name: string;

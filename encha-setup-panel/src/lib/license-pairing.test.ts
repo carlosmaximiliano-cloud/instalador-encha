@@ -25,3 +25,21 @@ describe("pairStart — produto opcional (Ciclo 119 F4.2)", () => {
     expect(corpo().produto).toBe("pinfy");
   });
 });
+
+describe("pairStart — país opcional (vendas S1, campo aditivo de licenses/pair/start)", () => {
+  it("com pais o corpo leva pais; sem pais, nada muda", async () => {
+    const a = simulaFetch();
+    await pairStart("https://console.exemplo", { fingerprint: "f".repeat(32), versaoApp: "1", edicao: "free", pais: "PT" });
+    expect(a.corpo().pais).toBe("PT");
+    vi.unstubAllGlobals();
+    const b = simulaFetch();
+    await pairStart("https://console.exemplo", { fingerprint: "f".repeat(32), versaoApp: "1", edicao: "free" });
+    expect("pais" in b.corpo()).toBe(false);
+  });
+
+  it("país fora da lista do contrato nunca vai ao Console", async () => {
+    const { corpo } = simulaFetch();
+    await pairStart("https://console.exemplo", { fingerprint: "f".repeat(32), versaoApp: "1", edicao: "free", pais: "br" });
+    expect("pais" in corpo()).toBe(false);
+  });
+});

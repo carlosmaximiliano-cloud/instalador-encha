@@ -187,7 +187,13 @@ export function LicensePairing({
   async function iniciar(novo = false) {
     setEtapa({ kind: "iniciando" });
     try {
-      const d = await chamar("pair/start", novo ? { novo: true } : {});
+      // vendas S1: o país já escolhido no formulário vai junto (o Console
+      // grava na licença se ela ainda não tiver país).
+      const pais = form.getValues("pais");
+      const d = await chamar("pair/start", {
+        ...(novo ? { novo: true } : {}),
+        ...(typeof pais === "string" && pais ? { pais } : {}),
+      });
       if (d.status === "confirmado") {
         // Retomada de um pareamento já confirmado antes (modal fechado e
         // reaberto depois da confirmação, mas antes do install consumir).

@@ -171,7 +171,7 @@ async function preparar(opts: { swarm: Swarm; tagRelease?: string; tagRef?: { at
   const instalar = () =>
     installStack({
       stackId: "enchat",
-      values: { url_enchat: "crm.exemplo.com", chave_licenca: "CHAVE-DE-TESTE-123" },
+      values: { url_enchat: "crm.exemplo.com", chave_licenca: "CHAVE-DE-TESTE-123", pais: "BR" },
       swarmCtx: ctx,
       token: "tok",
       user: "tester",
