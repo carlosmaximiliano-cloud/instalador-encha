@@ -186,6 +186,7 @@ describe("fetchLatestRelease — lista de image_repo aceitos", () => {
     const esperado: Record<string, string> = {
       enchat: "ghcr.io/enchainterno/enchat-free",
       "encha-tracker": "ghcr.io/cheiodecoisa/encha-tracker",
+      pinfy: "ghcr.io/c4rl31r4/zap-api", // vendas S3 — Pinfy avulso (opção 88)
     };
     const comRelease = ALL_STACKS.filter((d) => d.release);
     expect(comRelease.map((d) => d.id).sort()).toEqual(Object.keys(esperado).sort());
