@@ -284,6 +284,164 @@ salvar_idioma_escolhido() {
     echo "$ENCHA_LANG" > /root/dados_vps/encha_locale
 }
 
+# ─────────────────────────────────────────────────────────────────────────────
+# País da instalação (vendas S1, contrato/vendas-v1 do repo ENCHAT)
+#
+# Escolhido SÓ na instalação, logo depois do idioma: define as ofertas e os
+# preços que os apps desta VPS veem (o Console guarda o país na licença; os
+# apps nunca escolhem nem trocam depois). Gravado em /root/dados_vps/encha_pais
+# — o painel lê o mesmo diretório em /app/vps-context e usa como sugestão do
+# campo País do wizard, que é quem manda o país ao Console.
+#
+# ENCHA_PAISES_VALIDOS é a lista de normalizacao.pais.validos de vetores.json
+# (249 códigos ISO 3166-1 alfa-2, em maiúsculas). Igual à de
+# encha-setup-panel/src/lib/paises.ts; tests/test-pais-instalacao.sh confere as
+# duas contra o hash do contrato.
+# ENCHA_PAIS (export antes do curl) pula a pergunta, como ENCHA_LANG.
+# ─────────────────────────────────────────────────────────────────────────────
+ENCHA_PAISES_VALIDOS="AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW"
+# Grupo "Mais usados" de UX.md › País, nesta ordem (o número digitado é a posição).
+ENCHA_PAISES_MAIS_USADOS="BR PT US AR PY UY AO MZ ES MX"
+
+if [ -n "${ENCHA_PAIS:-}" ]; then
+    ENCHA_PAIS_VEIO_DO_AMBIENTE=1
+else
+    ENCHA_PAIS_VEIO_DO_AMBIENTE=0
+fi
+ENCHA_PAIS="${ENCHA_PAIS:-}"
+
+# pais_valido CODIGO — 0 só para um código EXATO da lista (maiúsculas, sem espaço).
+pais_valido() {
+    local c="$1"
+    case "$c" in
+        [A-Z][A-Z]) ;;
+        *) return 1 ;;
+    esac
+    case " $ENCHA_PAISES_VALIDOS " in
+        *" $c "*) return 0 ;;
+    esac
+    return 1
+}
+
+# escolher_pais — pergunta até ter um país válido. Aceita o número do grupo
+# "Mais usados" ou o código de 2 letras (minúsculas e espaços nas pontas são
+# normalizados aqui, na tela; o que segue adiante é sempre o código exato).
+# Português sugere Brasil (Enter aceita); inglês e espanhol não têm sugestão.
+# Fim da entrada sem resposta válida: devolve 1 e deixa ENCHA_PAIS vazio — o
+# wizard do painel pede o país de novo, e ele é obrigatório lá.
+escolher_pais() {
+    if [ "$ENCHA_PAIS_VEIO_DO_AMBIENTE" = "1" ] && pais_valido "$ENCHA_PAIS"; then
+        return 0
+    fi
+    ENCHA_PAIS=""
+    local sugestao=""
+    [ "$ENCHA_LANG" = "pt" ] && sugestao="BR"
+    local resposta codigo i p
+    echo ""
+    echo -e "${negrito}${roxo}$(t pais_titulo)${reset}"
+    echo -e "$(t pais_dica)"
+    echo -e "$(t pais_mais_usados)"
+    i=1
+    for p in $ENCHA_PAISES_MAIS_USADOS; do
+        echo -e "  ${ciano}${i}${reset}) $(t "pais_nome_${p}") (${p})"
+        i=$((i + 1))
+    done
+    while true; do
+        if [ -n "$sugestao" ]; then
+            echo -ne "$(t pais_prompt_com_sugestao "$sugestao")"
+        else
+            echo -ne "$(t pais_prompt)"
+        fi
+        if ! read -r resposta; then
+            echo ""
+            return 1
+        fi
+        resposta="$(printf '%s' "$resposta" | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')"
+        codigo=""
+        if [ -z "$resposta" ]; then
+            codigo="$sugestao"
+        elif [[ "$resposta" =~ ^[0-9]+$ ]]; then
+            i=1
+            for p in $ENCHA_PAISES_MAIS_USADOS; do
+                [ "$i" = "$resposta" ] && codigo="$p"
+                i=$((i + 1))
+            done
+        else
+            codigo="$resposta"
+        fi
+        if [ -n "$codigo" ] && pais_valido "$codigo"; then
+            ENCHA_PAIS="$codigo"
+            return 0
+        fi
+        echo -e "${amarelo}$(t pais_invalido)${reset}"
+    done
+}
+
+# salvar_pais_escolhido — grava <dados_vps>/encha_pais. Nunca grava valor
+# inválido (o arquivo é lido pelo painel como sugestão, e um lixo ali viraria
+# um país errado sugerido).
+salvar_pais_escolhido() {
+    pais_valido "$ENCHA_PAIS" || return 0
+    local dir="${ENCHA_DADOS_VPS_DIR:-/root/dados_vps}"
+    mkdir -p "$dir"
+    echo "$ENCHA_PAIS" > "$dir/encha_pais"
+}
+
+MSG_PT[pais_titulo]="País desta instalação"
+MSG_EN[pais_titulo]="Country of this installation"
+MSG_ES[pais_titulo]="País de esta instalación"
+
+MSG_PT[pais_dica]="Define os planos e os preços que esta instalação vê."
+MSG_EN[pais_dica]="Sets the plans and prices this installation sees."
+MSG_ES[pais_dica]="Define los planes y precios que ve esta instalación."
+
+MSG_PT[pais_mais_usados]="Mais usados:"
+MSG_EN[pais_mais_usados]="Most used:"
+MSG_ES[pais_mais_usados]="Más usados:"
+
+MSG_PT[pais_prompt_com_sugestao]="Número da lista ou código de 2 letras (Enter = %s): "
+MSG_EN[pais_prompt_com_sugestao]="Number from the list or 2-letter code (Enter = %s): "
+MSG_ES[pais_prompt_com_sugestao]="Número de la lista o código de 2 letras (Enter = %s): "
+
+MSG_PT[pais_prompt]="Número da lista ou código de 2 letras do país (ex.: US, GB, CO): "
+MSG_EN[pais_prompt]="Number from the list or the country's 2-letter code (e.g. US, GB, CO): "
+MSG_ES[pais_prompt]="Número de la lista o código de 2 letras del país (ej.: US, GB, CO): "
+
+MSG_PT[pais_invalido]="País não reconhecido. Use o número da lista ou o código ISO de 2 letras (Reino Unido = GB)."
+MSG_EN[pais_invalido]="Country not recognized. Use the number from the list or the 2-letter ISO code (United Kingdom = GB)."
+MSG_ES[pais_invalido]="País no reconocido. Use el número de la lista o el código ISO de 2 letras (Reino Unido = GB)."
+
+MSG_PT[pais_nome_BR]="Brasil"
+MSG_EN[pais_nome_BR]="Brazil"
+MSG_ES[pais_nome_BR]="Brasil"
+MSG_PT[pais_nome_PT]="Portugal"
+MSG_EN[pais_nome_PT]="Portugal"
+MSG_ES[pais_nome_PT]="Portugal"
+MSG_PT[pais_nome_US]="Estados Unidos"
+MSG_EN[pais_nome_US]="United States"
+MSG_ES[pais_nome_US]="Estados Unidos"
+MSG_PT[pais_nome_AR]="Argentina"
+MSG_EN[pais_nome_AR]="Argentina"
+MSG_ES[pais_nome_AR]="Argentina"
+MSG_PT[pais_nome_PY]="Paraguai"
+MSG_EN[pais_nome_PY]="Paraguay"
+MSG_ES[pais_nome_PY]="Paraguay"
+MSG_PT[pais_nome_UY]="Uruguai"
+MSG_EN[pais_nome_UY]="Uruguay"
+MSG_ES[pais_nome_UY]="Uruguay"
+MSG_PT[pais_nome_AO]="Angola"
+MSG_EN[pais_nome_AO]="Angola"
+MSG_ES[pais_nome_AO]="Angola"
+MSG_PT[pais_nome_MZ]="Moçambique"
+MSG_EN[pais_nome_MZ]="Mozambique"
+MSG_ES[pais_nome_MZ]="Mozambique"
+MSG_PT[pais_nome_ES]="Espanha"
+MSG_EN[pais_nome_ES]="Spain"
+MSG_ES[pais_nome_ES]="España"
+MSG_PT[pais_nome_MX]="México"
+MSG_EN[pais_nome_MX]="Mexico"
+MSG_ES[pais_nome_MX]="México"
+
 MSG_PT[log_encha_subtitulo]="🤖 Conectando você ao poder da IA"
 MSG_EN[log_encha_subtitulo]="🤖 Connecting you to the power of AI"
 MSG_ES[log_encha_subtitulo]="🤖 Conectándote al poder de la IA"
@@ -749,6 +907,9 @@ MSG_ES[main_sistema_atualizado]="Sistema actualizado con éxito"
 # acabou de escolher outro idioma.
 escolher_idioma
 salvar_idioma_escolhido
+# País logo depois do idioma (vendas S1): a pergunta já sai no idioma escolhido.
+escolher_pais
+salvar_pais_escolhido
 
 clear
 aviso_legal
