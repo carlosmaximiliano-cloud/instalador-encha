@@ -100,6 +100,13 @@ describe("stack pinfy — YAML", () => {
     expect(labels).toContain("traefik.http.services.pinfy.loadbalancer.server.port=3000");
   });
 
+  it("uma instância só: réplica 1 e update stop-first (duas abririam as mesmas sessões do WhatsApp)", async () => {
+    const { doc } = await gerar();
+    const deploy = doc.services.pinfy_app.deploy;
+    expect(deploy.replicas).toBe(1);
+    expect(deploy.update_config).toEqual({ order: "stop-first" });
+  });
+
   it("env: PINFY_MACHINE_ID, PINFY_PAIS, PINFY_CHAVE (texto, relida no update), LICENSE_SERVER_URL; segredos por *_FILE", async () => {
     const { doc } = await gerar();
     const env = doc.services.pinfy_app.environment;
@@ -111,6 +118,14 @@ describe("stack pinfy — YAML", () => {
     for (const nome of ["DATABASE_URL", "MASTER_KEY", "PANEL_PASSWORD", "SESSION_KEY"]) {
       expect(env[nome]).toBeUndefined();
       expect(env[`${nome}_FILE`]).toMatch(/^\/run\/secrets\/pinfy_/);
+    }
+  });
+
+  it("PINFY_PAIS só sai com um código da lista (ausente ou inválido: sem a linha, e o YAML continua válido)", async () => {
+    for (const pais of [undefined, "ar", 'BR"\n  x: "y']) {
+      const { yaml, doc } = await gerar({ ...VALORES, pais });
+      expect(yaml).not.toContain("PINFY_PAIS");
+      expect(doc.services.pinfy_app.environment.PINFY_PAIS).toBeUndefined();
     }
   });
 

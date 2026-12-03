@@ -161,8 +161,12 @@ ${linhaPais}      LICENSE_SERVER_URL: "${CONSOLE_BASE_URL}"
 ${SEGREDOS_APP.map((b) => linhaEnvArquivo(envDe(b), b)).join("\n")}
 ${blocoMontagensSegredos(SEGREDOS_APP.map((base) => ({ base, uid: "1000", gid: "1000" })))}    deploy:
       replicas: 1
+      # stop-first: uma instância só. Duas réplicas ao mesmo tempo (start-first)
+      # abririam as MESMAS sessões do WhatsApp em dois processos durante o
+      # update — conflito de sessão no Baileys. Mesma regra do Pinfy embutido
+      # no Tracker (encha-tracker-pinfy.ts) e do pinfy da stack do EnchaT.
       update_config:
-        order: start-first
+        order: stop-first
       restart_policy:
         condition: any
         delay: 5s
