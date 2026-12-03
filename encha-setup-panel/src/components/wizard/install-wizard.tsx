@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -134,6 +134,9 @@ export function InstallWizard({ stack, open, onClose, onInstalled, csrfToken, sw
     };
   }, [stack.id, stack.pairing, open]);
   const pareamentoAtivo = !!stack.pairing && modoLicenca === "pareamento";
+  // Seletor de país: 249 nomes por Intl.DisplayNames + ordenação — uma vez por
+  // idioma, não a cada render (o formulário re-renderiza a cada tecla).
+  const opcoesPais = useMemo(() => opcoesDePais(locale), [locale]);
 
   // Ao desmontar, nenhuma consulta agendada pode disparar.
   useEffect(() => {
@@ -386,7 +389,7 @@ export function InstallWizard({ stack, open, onClose, onInstalled, csrfToken, sw
                       // vendas S1 — seletor de país (UX.md › País): grupos
                       // "Mais usados" e "Todos os países", nomes por
                       // Intl.DisplayNames no idioma da tela. Valor = ISO-2 exato.
-                      const opcoes = opcoesDePais(locale);
+                      const opcoes = opcoesPais;
                       return (
                         <div key={f.name} className="space-y-1.5">
                           <Label htmlFor={f.name}>{f.label}</Label>
