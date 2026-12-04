@@ -89,7 +89,7 @@ describe("validacao-campos — mensagens", () => {
 
   it("en e es existem para todo código e diferem do pt", () => {
     const codigos = Object.keys(MENSAGENS_VALIDACAO.pt) as CodigoFalha[];
-    expect(codigos).toHaveLength(8);
+    expect(codigos).toHaveLength(9); // + pais_invalido (vendas S1)
     for (const locale of ["en", "es"] as const) {
       expect(Object.keys(MENSAGENS_VALIDACAO[locale]).sort()).toEqual([...codigos].sort());
       for (const c of codigos) {
@@ -249,9 +249,13 @@ describe("validacao-campos — pureza", () => {
     expect(fonte).not.toMatch(/^\s*import\s*["']/m);
     expect(origens.length).toBeGreaterThan(0);
     for (const origem of origens) {
-      expect(["./locale-shared", "@/lib/locale-shared"], `import de "${origem}"`).toContain(origem);
+      // ./paises (vendas S1, regra "pais") também é puro: conferido logo abaixo.
+      expect(["./locale-shared", "@/lib/locale-shared", "./paises"], `import de "${origem}"`).toContain(origem);
     }
     expect(fonte).not.toMatch(/\brequire\s*\(/);
     expect(fonte).not.toMatch(/\bimport\s*\(/);
+    const paises = readFileSync(join(__dirname, "paises.ts"), "utf8");
+    const dePaises = [...paises.matchAll(/^\s*import\b[^;]*?\bfrom\s*["']([^"']+)["']/gm)].map((m) => m[1]);
+    expect(dePaises).toEqual(["./locale-shared"]);
   });
 });

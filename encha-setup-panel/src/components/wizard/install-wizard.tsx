@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -13,6 +13,7 @@ import { useDict } from "@/lib/i18n/use-dict";
 import { installWizardText } from "./install-wizard.i18n";
 import { useLocale } from "@/components/locale-provider";
 import { falhasDoCampo, mensagens, type RegraCampo } from "@/lib/validacao-campos";
+import { opcoesDePais, paisValido } from "@/lib/paises";
 // Só o tipo: o componente cliente não puxa zod nem node.
 import type { EstadoDns } from "@/lib/dns-check";
 
@@ -107,6 +108,36 @@ export function InstallWizard({ stack, open, onClose, onInstalled, csrfToken, sw
     if (!open) setState({ kind: "form" });
   }, [open]);
 
+  // vendas S2 — stack com pareamento: pergunta ao painel se a licença Grátis
+  // sai sozinha na instalação (release >= versão mínima). Até a resposta, nem
+  // o card de pareamento é montado (ele abriria uma sessão no Console à toa)
+  // nem o Instalar é liberado. Falha ou resposta estranha = pareamento.
+  const [modoLicenca, setModoLicenca] = useState<"verificando" | "gratis_automatico" | "pareamento">(
+    stack.pairing ? "verificando" : "pareamento"
+  );
+  useEffect(() => {
+    if (!stack.pairing || !open) return;
+    let vivo = true;
+    setModoLicenca("verificando");
+    (async () => {
+      let modo: "gratis_automatico" | "pareamento" = "pareamento";
+      try {
+        const res = await fetch(`/api/stacks/${encodeURIComponent(stack.id)}/licenca`);
+        if (res?.ok && (await res.json())?.modo === "gratis_automatico") modo = "gratis_automatico";
+      } catch {
+        /* cai no pareamento */
+      }
+      if (vivo) setModoLicenca(modo);
+    })();
+    return () => {
+      vivo = false;
+    };
+  }, [stack.id, stack.pairing, open]);
+  const pareamentoAtivo = !!stack.pairing && modoLicenca === "pareamento";
+  // Seletor de país: 249 nomes por Intl.DisplayNames + ordenação — uma vez por
+  // idioma, não a cada render (o formulário re-renderiza a cada tecla).
+  const opcoesPais = useMemo(() => opcoesDePais(locale), [locale]);
+
   // Ao desmontar, nenhuma consulta agendada pode disparar.
   useEffect(() => {
     const timers = timersDns.current;
@@ -130,13 +161,29 @@ export function InstallWizard({ stack, open, onClose, onInstalled, csrfToken, sw
       })()
     : undefined;
 
+  // VS-03 ("País antes do card", decisão do Carlos): no grupo do pareamento o
+  // campo País vem ANTES do card, e o card só pede código ao Console com um
+  // país válido escolhido (null = esperando o país; undefined = a stack não
+  // pergunta país). Trocar o país recomeça o pareamento (LicensePairing).
+  const campoPais = stack.fields.find((f) => f.kind === "country");
+  const valorPais = campoPais ? form.watch(campoPais.name) : undefined;
+  const paisDoPareamento: string | null | undefined = campoPais ? (paisValido(valorPais) ? valorPais : null) : undefined;
+  function camposDoGrupo(g: string): { antes: Field[]; depois: Field[] } {
+    const doGrupo = stack.fields.filter((f) => (f.group ?? t.defaultGroup) === g);
+    if (!stack.pairing || grupoDoPareamento !== g) return { antes: [], depois: doGrupo };
+    return { antes: doGrupo.filter((f) => f.kind === "country"), depois: doGrupo.filter((f) => f.kind !== "country") };
+  }
+
   // Stack com pareamento de licença: sem sessão confirmada (sessionField) nem
   // chave colada à mão (targetField) o schema do servidor recusa o install, e
   // o usuário só via um "Falha na instalação" genérico. Bloqueia o botão em
   // vez de deixar chegar lá. form.watch re-renderiza quando o pareamento
   // confirma (LicensePairing faz form.setValue no sessionField).
   const semLicenca =
-    !!stack.pairing && !form.watch(stack.pairing.sessionField) && !form.watch(stack.pairing.targetField);
+    !!stack.pairing &&
+    modoLicenca !== "gratis_automatico" &&
+    !form.watch(stack.pairing.sessionField) &&
+    !form.watch(stack.pairing.targetField);
 
   // Campos que a mesma regra pura do servidor (validacao-campos.ts) recusaria.
   // Derivado de forma SÍNCRONA de form.watch — não de formState.isValid, que é
@@ -289,6 +336,113 @@ export function InstallWizard({ stack, open, onClose, onInstalled, csrfToken, sw
     }
   }
 
+
+  function renderCampo(f: Field) {
+    const isCheckbox = f.kind === "checkbox";
+    const erro = erros[f.name]?.message ? String(erros[f.name]?.message) : undefined;
+    const avisoDns = avisosDns[f.name];
+    const descritoPor = [erro ? `${f.name}-erro` : null, avisoDns ? `${f.name}-dns` : null]
+      .filter(Boolean)
+      .join(" ");
+    const erroProps = {
+      ...(erro ? { "aria-invalid": "true" as const } : {}),
+      ...(descritoPor ? { "aria-describedby": descritoPor } : {}),
+    };
+    const erroEl = erro ? (
+      <p id={`${f.name}-erro`} role="alert" className="text-xs text-destructive">
+        {erro}
+      </p>
+    ) : null;
+    if (isCheckbox) {
+      return (
+        <div key={f.name} className="space-y-1.5">
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              {...form.register(f.name, regrasDoCampo(f))}
+              {...erroProps}
+              className="h-4 w-4 rounded border-input"
+            />
+            <span className="text-sm">{f.label}</span>
+          </label>
+          {erroEl}
+        </div>
+      );
+    }
+    if (f.kind === "country") {
+      // vendas S1 — seletor de país (UX.md › País): grupos
+      // "Mais usados" e "Todos os países", nomes por
+      // Intl.DisplayNames no idioma da tela. Valor = ISO-2 exato.
+      const opcoes = opcoesPais;
+      return (
+        <div key={f.name} className="space-y-1.5">
+          <Label htmlFor={f.name}>{f.label}</Label>
+          <select
+            id={f.name}
+            {...form.register(f.name, regrasDoCampo(f))}
+            {...erroProps}
+            className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <option value="">{t.paisEscolha}</option>
+            <optgroup label={t.paisMaisUsados}>
+              {opcoes.maisUsados.map((o) => (
+                <option key={`m-${o.codigo}`} value={o.codigo}>
+                  {o.nome}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label={t.paisTodos}>
+              {opcoes.todos.map((o) => (
+                <option key={`t-${o.codigo}`} value={o.codigo}>
+                  {o.nome}
+                </option>
+              ))}
+            </optgroup>
+          </select>
+          {erroEl}
+          {f.helpText && <p className="text-xs text-muted-foreground">{f.helpText}</p>}
+        </div>
+      );
+    }
+    const isPwd = f.kind === "password";
+    const show = showSecrets[f.name];
+    return (
+      <div key={f.name} className="space-y-1.5">
+        <div className="flex items-center justify-between">
+          <Label htmlFor={f.name}>
+            {f.label}
+            {f.sensitive && <Badge variant="warning" className="ml-2">{t.sensivel}</Badge>}
+          </Label>
+          {isPwd && (
+            <button
+              type="button"
+              onClick={() => setShowSecrets((s) => ({ ...s, [f.name]: !s[f.name] }))}
+              className="text-muted-foreground hover:text-foreground"
+              aria-label={show ? t.esconder : t.mostrar}
+            >
+              {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            </button>
+          )}
+        </div>
+        <Input
+          id={f.name}
+          type={isPwd && !show ? "password" : f.kind === "email" ? "email" : f.kind === "port" ? "number" : "text"}
+          placeholder={f.placeholder}
+          autoComplete={isPwd ? "new-password" : "off"}
+          {...form.register(f.name, regrasDoCampo(f))}
+          {...erroProps}
+        />
+        {erroEl}
+        {avisoDns && (
+          <p id={`${f.name}-dns`} role="status" className="text-xs text-amber-500">
+            {avisoDns === "nao_resolve" ? t.dnsNaoResolve : t.dnsNaoAponta}
+          </p>
+        )}
+        {f.helpText && <p className="text-xs text-muted-foreground">{f.helpText}</p>}
+      </div>
+    );
+  }
+
   return (
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
       <DialogContent>
@@ -302,81 +456,28 @@ export function InstallWizard({ stack, open, onClose, onInstalled, csrfToken, sw
             {groups.map((g) => (
               <div key={g} className="space-y-3">
                 <div className="text-xs uppercase tracking-wide text-muted-foreground font-semibold">{g}</div>
-                {stack.pairing && grupoDoPareamento === g && (
-                  <LicensePairing stackId={stack.id} csrfToken={csrfToken} spec={stack.pairing} form={form} />
+                {camposDoGrupo(g).antes.map(renderCampo)}
+                {stack.pairing && grupoDoPareamento === g && modoLicenca === "verificando" && (
+                  <p role="status" className="text-xs text-muted-foreground flex items-center gap-2">
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    {t.verificandoLicenca}
+                  </p>
                 )}
-                {stack.fields
-                  .filter((f) => (f.group ?? t.defaultGroup) === g)
-                  .map((f) => {
-                    const isCheckbox = f.kind === "checkbox";
-                    const erro = erros[f.name]?.message ? String(erros[f.name]?.message) : undefined;
-                    const avisoDns = avisosDns[f.name];
-                    const descritoPor = [erro ? `${f.name}-erro` : null, avisoDns ? `${f.name}-dns` : null]
-                      .filter(Boolean)
-                      .join(" ");
-                    const erroProps = {
-                      ...(erro ? { "aria-invalid": "true" as const } : {}),
-                      ...(descritoPor ? { "aria-describedby": descritoPor } : {}),
-                    };
-                    const erroEl = erro ? (
-                      <p id={`${f.name}-erro`} role="alert" className="text-xs text-destructive">
-                        {erro}
-                      </p>
-                    ) : null;
-                    if (isCheckbox) {
-                      return (
-                        <div key={f.name} className="space-y-1.5">
-                          <label className="flex items-center gap-2 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              {...form.register(f.name, regrasDoCampo(f))}
-                              {...erroProps}
-                              className="h-4 w-4 rounded border-input"
-                            />
-                            <span className="text-sm">{f.label}</span>
-                          </label>
-                          {erroEl}
-                        </div>
-                      );
-                    }
-                    const isPwd = f.kind === "password";
-                    const show = showSecrets[f.name];
-                    return (
-                      <div key={f.name} className="space-y-1.5">
-                        <div className="flex items-center justify-between">
-                          <Label htmlFor={f.name}>
-                            {f.label}
-                            {f.sensitive && <Badge variant="warning" className="ml-2">{t.sensivel}</Badge>}
-                          </Label>
-                          {isPwd && (
-                            <button
-                              type="button"
-                              onClick={() => setShowSecrets((s) => ({ ...s, [f.name]: !s[f.name] }))}
-                              className="text-muted-foreground hover:text-foreground"
-                              aria-label={show ? t.esconder : t.mostrar}
-                            >
-                              {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                            </button>
-                          )}
-                        </div>
-                        <Input
-                          id={f.name}
-                          type={isPwd && !show ? "password" : f.kind === "email" ? "email" : f.kind === "port" ? "number" : "text"}
-                          placeholder={f.placeholder}
-                          autoComplete={isPwd ? "new-password" : "off"}
-                          {...form.register(f.name, regrasDoCampo(f))}
-                          {...erroProps}
-                        />
-                        {erroEl}
-                        {avisoDns && (
-                          <p id={`${f.name}-dns`} role="status" className="text-xs text-amber-500">
-                            {avisoDns === "nao_resolve" ? t.dnsNaoResolve : t.dnsNaoAponta}
-                          </p>
-                        )}
-                        {f.helpText && <p className="text-xs text-muted-foreground">{f.helpText}</p>}
-                      </div>
-                    );
-                  })}
+                {stack.pairing && grupoDoPareamento === g && modoLicenca === "gratis_automatico" && (
+                  <div role="status" className="rounded-md border border-primary/40 bg-primary/10 p-3 flex gap-2">
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-primary mt-0.5" />
+                    <p className="text-xs">{t.licencaGratisAutomatica}</p>
+                  </div>
+                )}
+                {stack.pairing && grupoDoPareamento === g && pareamentoAtivo && paisDoPareamento === null && (
+                  <p role="status" className="text-xs text-muted-foreground">
+                    {t.escolhaPaisParaParear}
+                  </p>
+                )}
+                {stack.pairing && grupoDoPareamento === g && pareamentoAtivo && (
+                  <LicensePairing stackId={stack.id} csrfToken={csrfToken} spec={stack.pairing} form={form} pais={paisDoPareamento} />
+                )}
+                {camposDoGrupo(g).depois.map(renderCampo)}
               </div>
             ))}
             {erroFormulario.length > 0 && (

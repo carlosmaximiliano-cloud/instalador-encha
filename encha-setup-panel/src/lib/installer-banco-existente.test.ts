@@ -36,8 +36,8 @@ afterEach(() => {
 type Host = { bancoExiste: boolean; falharChecagem: boolean; caminhosChecados: string[]; deployFalhas: number };
 
 const INSTALACOES = {
-  enchat: { url_enchat: "crm.exemplo.com", chave_licenca: "CHAVE-DE-TESTE-123" },
-  "encha-tracker": { dominio_tracker: "tracker.exemplo.com", email_ativacao: "dono@exemplo.com", senha_admin: "Senha-Forte-123!abc" },
+  enchat: { url_enchat: "crm.exemplo.com", chave_licenca: "CHAVE-DE-TESTE-123", pais: "BR" },
+  "encha-tracker": { dominio_tracker: "tracker.exemplo.com", email_ativacao: "dono@exemplo.com", senha_admin: "Senha-Forte-123!abc", pais: "BR" },
 } as const;
 
 async function preparar(host: Host, stackId: keyof typeof INSTALACOES = "enchat") {

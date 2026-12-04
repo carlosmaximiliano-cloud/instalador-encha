@@ -26,6 +26,9 @@ type PairingSpecUI = { targetField: string; sessionField: string };
 
 type Etapa =
   | { kind: "iniciando" }
+  // VS-03: a stack pergunta o país e ele ainda não foi escolhido — nada é
+  // pedido ao Console; o wizard mostra o aviso para escolher o país.
+  | { kind: "aguardando_pais" }
   | {
       kind: "aguardando";
       pairingId: string;
@@ -134,11 +137,20 @@ export function LicensePairing({
   csrfToken,
   spec,
   form,
+  pais,
 }: {
   stackId: string;
   csrfToken: string;
   spec: PairingSpecUI;
   form: UseFormReturn<Record<string, unknown>>;
+  /**
+   * VS-03 ("País antes do card"). `undefined` = a stack não pergunta o país
+   * (pareamento começa ao montar, como sempre). `null` = pergunta e ainda não
+   * há país válido: não pede nada ao Console. Código ISO-2 = começa com ele;
+   * se mudar depois, recomeça com `novo:true` (a sessão aberta com o país
+   * antigo nunca é retomada).
+   */
+  pais?: string | null;
 }) {
   const t = useDict(licensePairingText);
   const [etapa, setEtapa] = useState<Etapa>({ kind: "iniciando" });
@@ -150,6 +162,15 @@ export function LicensePairing({
   const [enviandoCredencial, setEnviandoCredencial] = useState(false);
   const [confirmandoMigracao, setConfirmandoMigracao] = useState(false);
   const pollTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+  // País com que o último pair/start foi feito (VS-03) e o país atual, lido
+  // pelas chamadas internas de iniciar() (botões, migração).
+  const paisIniciado = useRef<string | undefined>(undefined);
+  const paisAtual = useRef<string | null | undefined>(pais);
+  paisAtual.current = pais;
+  // Cada iniciar() (e cada volta para "sem país") ganha um número; resposta
+  // de um pair/start mais antigo que chega depois é descartada — senão o
+  // código do país antigo podia sobrescrever o do país novo.
+  const rodada = useRef(0);
 
   // Campo escondido no form pai — RHF só inclui no submit o que está
   // registrado. Vazio até o pareamento confirmar.
@@ -185,9 +206,18 @@ export function LicensePairing({
   // a sessão aberta em vez de retomá-la (reabrir o modal continua retomando,
   // pra não gastar as 5 tentativas/hora do Console).
   async function iniciar(novo = false) {
+    const minha = ++rodada.current;
     setEtapa({ kind: "iniciando" });
     try {
-      const d = await chamar("pair/start", novo ? { novo: true } : {});
+      // vendas S1: o país já escolhido no formulário vai junto (o Console
+      // grava na licença se ela ainda não tiver país).
+      const pais = paisAtual.current === undefined ? form.getValues("pais") : paisAtual.current;
+      if (typeof pais === "string" && pais) paisIniciado.current = pais;
+      const d = await chamar("pair/start", {
+        ...(novo ? { novo: true } : {}),
+        ...(typeof pais === "string" && pais ? { pais } : {}),
+      });
+      if (minha !== rodada.current) return;
       if (d.status === "confirmado") {
         // Retomada de um pareamento já confirmado antes (modal fechado e
         // reaberto depois da confirmação, mas antes do install consumir).
@@ -209,6 +239,7 @@ export function LicensePairing({
       });
       iniciarPoll(d.pairingId as string);
     } catch (e) {
+      if (minha !== rodada.current) return;
       const data = (e as { data?: { legacy?: boolean; error?: string; message?: string } }).data;
       if (data?.legacy) {
         // Instalação anterior a este mecanismo — pareamento mudaria o
@@ -412,11 +443,26 @@ export function LicensePairing({
   }
 
   useEffect(() => {
-    iniciar();
     return () => pararPoll();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Começa (e recomeça) o pareamento conforme o país (VS-03). Sem campo de
+  // país (pais undefined): começa uma vez, ao montar, como sempre.
+  useEffect(() => {
+    if (pais === null) {
+      rodada.current += 1;
+      pararPoll();
+      form.setValue(spec.sessionField, "");
+      setEtapa({ kind: "aguardando_pais" });
+      return;
+    }
+    const trocouPais = pais !== undefined && paisIniciado.current !== undefined && paisIniciado.current !== pais;
+    if (trocouPais) form.setValue(spec.sessionField, "");
+    iniciar(trocouPais);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pais]);
+
+  if (etapa.kind === "aguardando_pais") return null; // o wizard mostra o aviso para escolher o país
   if (etapa.kind === "manual") return null; // campo chave_licenca comum já cobre este caso
 
   if (etapa.kind === "iniciando") {

@@ -103,6 +103,19 @@ describe("segredos-yaml — SN1: prefixo de stack (registry inteiro)", () => {
           versaoSegredos: "1758900000",
         },
       },
+      // vendas S3 — Pinfy avulso: stack "pinfy", bases pinfy_*.
+      pinfy: {
+        values: { dominio_pinfy: "zap.exemplo.com", pais: "BR", chave_pinfy: "SENT-chave-pinfy" },
+        secrets: sentinelas,
+        ctx: {
+          networkName: "rede_traefik",
+          serverName: "vps-teste",
+          email: "operador@exemplo.com",
+          release: { version: "0.1.0", imageRepo: "ghcr.io/c4rl31r4/zap-api", imageTag: "0.1.0", obrigatoria: false },
+          machineId: "a".repeat(32),
+          versaoSegredos: "1758900000",
+        },
+      },
     };
 
     expect(

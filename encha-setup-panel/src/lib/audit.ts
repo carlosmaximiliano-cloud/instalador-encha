@@ -61,6 +61,10 @@ export type AuditAction =
   // estruturada (reason) no caminho de falha.
   | "license.tracker.ativar"
   | "license.tracker.ativar.fail"
+  // Licença Grátis pedida pelo painel (vendas/gratis — ver vendas-gratis.ts,
+  // vendas S2/S3). Nunca a chave no `meta`: só produto, nova, plano e a causa.
+  | "license.gratis"
+  | "license.gratis.fail"
   // Sistema de tickets de suporte (ver suporte.ts). Nunca o texto do ticket
   // nem nome de anexo no `meta` — só ticket_id e causas estruturadas.
   | "suporte.abrir"

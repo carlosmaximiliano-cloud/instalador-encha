@@ -15,6 +15,7 @@ import { resolveRegistryAndPullImages } from "./registry-pull";
 import { avisoSegredosNaoAtivados, imagensDeclaramRecurso } from "./imagens-recursos";
 import { ReleaseInfoError, fetchLatestRelease } from "./release-info";
 import { ativarTrackerPorEmail, TrackerAtivacaoError } from "./tracker-ativacao";
+import { installIdDaInstalacao, pedirLicencaGratis, VendasGratisError } from "./vendas-gratis";
 import { ensureHostDirs } from "./host-dirs";
 import { hostTemArquivo } from "./host-dados-existentes";
 import { logAudit } from "./audit";
@@ -26,6 +27,8 @@ import { APP_VERSION } from "./version";
 import type { SwarmContext, GeneratedSecret, StackDefinition } from "./stacks/types";
 import type { Locale } from "./locale-shared";
 import { errosDeCampoDoServidor, type ErroDeCampo } from "./validacao-campos";
+import { paisValido } from "./paises";
+import { CAMPO_PAIS } from "./stacks/campo-pais";
 
 // resolverAppHostname é o ÚNICO ponto que os dois call sites de
 // getOrCreateMachineId/fingerprintEnchat usam pra obter o hostname (Ciclo
@@ -33,7 +36,10 @@ import { errosDeCampoDoServidor, type ErroDeCampo } from "./validacao-campos";
 // precisar montar um installStack inteiro (Portainer/DB/rede). `contexto`
 // é só para a mensagem de erro dizer QUAL branch (registryAuth vs pairing)
 // estava sem appHostname.
-export function resolverAppHostname(def: StackDefinition, contexto: "registryAuth" | "pairing" | "emailActivation"): string {
+export function resolverAppHostname(
+  def: StackDefinition,
+  contexto: "registryAuth" | "pairing" | "emailActivation" | "gratisAutomatico"
+): string {
   if (!def.appHostname) {
     throw new Error(`stack "${def.id}" declara ${contexto} mas não tem appHostname — fingerprint indeterminado.`);
   }
@@ -58,6 +64,19 @@ export class BancoExistenteSemChavesError extends Error {
         ` for uma instalação nova, remova ${caminho} e tente de novo.`
     );
     this.name = "BancoExistenteSemChavesError";
+  }
+}
+
+// vendas S2: a stack tem Grátis automático, mas a release a instalar está
+// abaixo da versão mínima (ou o formulário não trouxe nada): sem chave nem
+// pareamento, não há licença para o pull. Mesma mensagem que o schema do
+// EnchaT dava antes de a decisão depender da versão.
+export const LICENCA_OBRIGATORIA = "licenca_obrigatoria";
+export class LicencaObrigatoriaError extends Error {
+  readonly reason = LICENCA_OBRIGATORIA;
+  constructor() {
+    super("Gere sua licença EnchaT Grátis pelo pareamento acima, ou informe uma chave existente.");
+    this.name = "LicencaObrigatoriaError";
   }
 }
 
@@ -97,6 +116,23 @@ export type InstallResult = {
 // EnchaT. Ver registry-auth.ts e release-info.ts para as taxonomias.
 function statusForCause(e: unknown): { httpStatus: number; reason?: string } {
   if (e instanceof BancoExistenteSemChavesError) return { httpStatus: 409, reason: e.reason };
+  if (e instanceof LicencaObrigatoriaError) return { httpStatus: 400, reason: e.reason };
+  if (e instanceof VendasGratisError) {
+    switch (e.reason) {
+      case "timeout":
+        return { httpStatus: 504, reason: e.reason };
+      case "limite_excedido":
+        return { httpStatus: 429, reason: e.reason };
+      case "pais_invalido":
+      case "recusado":
+        return { httpStatus: 400, reason: e.reason };
+      case "network":
+      case "server":
+      case "malformed":
+      case "contract":
+        return { httpStatus: 502, reason: e.reason };
+    }
+  }
   if (e instanceof RegistryAuthError) {
     switch (e.reason) {
       case "timeout":
@@ -339,6 +375,11 @@ export async function installStack(input: InstallInput): Promise<InstallResult> 
     };
   }
 
+  // vendas S1: país da instalação, se a stack tem o campo (o schema já
+  // validou contra a lista do contrato). Vai ao Console em tracker/ativar e
+  // vendas/gratis; o env do app sai do próprio generateYaml.
+  const paisDaInstalacao = paisValido(parsed.data[CAMPO_PAIS]) ? (parsed.data[CAMPO_PAIS] as string) : undefined;
+
   try {
     // Pareamento self-service de licença (Fase 4): se a stack declara
     // `pairing` e o form mandou uma sessão confirmada, a chave e o
@@ -429,7 +470,8 @@ export async function installStack(input: InstallInput): Promise<InstallResult> 
           def.emailActivation.consoleBaseUrl,
           email,
           fingerprint,
-          APP_VERSION
+          APP_VERSION,
+          ...(paisDaInstalacao ? [paisDaInstalacao] : [])
         );
         parsed.data[def.emailActivation.targetField] = chave;
         ativacaoMachineId = machineId;
@@ -525,6 +567,56 @@ export async function installStack(input: InstallInput): Promise<InstallResult> 
       }
     }
 
+    // vendas S2/S3 — licença Grátis pedida pelo próprio painel. Só quando o
+    // formulário não trouxe chave nem pareamento confirmado, e DEPOIS da
+    // release (a versão decide: abaixo da mínima do Grátis livre, sem licença
+    // não instala — o pareamento é o caminho). Antes do pull: a chave é o que
+    // abre a credencial do registro privado. O fingerprint é o MESMO que vai
+    // ao YAML (getOrCreateMachineId), e o install_id deriva dele (estável em
+    // reinstalação: o Console devolve a mesma Grátis).
+    let gratisMachineId: string | undefined;
+    let gratisFingerprint: string | undefined;
+    const ga = def.gratisAutomatico;
+    if (ga && !pareamentoId && !String(parsed.data[ga.targetField] ?? "")) {
+      if (!effectiveCtx.release) throw new Error(`stack "${def.id}" declara gratisAutomatico sem release — bug de configuração.`);
+      if (ga.versaoOk && !ga.versaoOk(effectiveCtx.release.imageTag)) throw new LicencaObrigatoriaError();
+      const { machineId, fingerprint } = getOrCreateMachineId(input.stackId, resolverAppHostname(def, "gratisAutomatico"));
+      try {
+        const r = await pedirLicencaGratis(ga.consoleBaseUrl, {
+          produto: ga.produto,
+          installId: installIdDaInstalacao(input.stackId, fingerprint),
+          fingerprint,
+          versaoApp: effectiveCtx.release.version,
+          ...(ga.edicao ? { edicao: ga.edicao } : {}),
+          ...(paisDaInstalacao ? { pais: paisDaInstalacao } : {}),
+        });
+        parsed.data[ga.targetField] = r.chave;
+        gratisMachineId = machineId;
+        gratisFingerprint = fingerprint;
+        logAudit({
+          user: input.user,
+          ip: input.ip,
+          action: "license.gratis",
+          target: input.stackId,
+          result: "ok",
+          meta: { produto: ga.produto, nova: r.nova, plano: r.plano }, // nunca a chave.
+        });
+      } catch (e) {
+        logAudit({
+          user: input.user,
+          ip: input.ip,
+          action: "license.gratis.fail",
+          target: input.stackId,
+          result: "error",
+          meta: {
+            error: e instanceof Error ? e.message : "Erro desconhecido",
+            ...(e instanceof VendasGratisError ? { reason: e.reason, httpStatus: e.httpStatus } : {}),
+          },
+        });
+        throw e;
+      }
+    }
+
     // Machine id + fingerprint de instalação — mesmo gate declarativo de
     // `release` acima (stacks com registryAuth são as que precisam de
     // licenciamento vinculado a ESTA VPS). Cunhado ANTES do generateYaml
@@ -540,6 +632,8 @@ export async function installStack(input: InstallInput): Promise<InstallResult> 
         effectiveCtx = { ...effectiveCtx, machineId: pareamentoMachineId, fingerprint: pareamentoFingerprint };
       } else if (ativacaoMachineId !== undefined && ativacaoFingerprint !== undefined) {
         effectiveCtx = { ...effectiveCtx, machineId: ativacaoMachineId, fingerprint: ativacaoFingerprint };
+      } else if (gratisMachineId !== undefined && gratisFingerprint !== undefined) {
+        effectiveCtx = { ...effectiveCtx, machineId: gratisMachineId, fingerprint: gratisFingerprint };
       } else {
         const { machineId, fingerprint } = getOrCreateMachineId(input.stackId, resolverAppHostname(def, "registryAuth"));
         effectiveCtx = { ...effectiveCtx, machineId, fingerprint };

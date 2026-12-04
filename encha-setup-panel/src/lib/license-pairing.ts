@@ -11,6 +11,7 @@
 // readErrorDetail truncado, validação de contrato do corpo. Nunca loga a
 // chave emitida, o CPF, nome ou celular — só identificadores opacos
 // (session_id, pairing_id) e status/motivo.
+import { paisValido } from "./paises";
 const PAIRING_TIMEOUT_MS = 8000;
 
 export type PairingReason =
@@ -143,7 +144,16 @@ export type PairStartResult = {
 // customer se o telefone acabar sendo desconhecido, mas nunca são exigidos.
 export async function pairStart(
   consoleBaseUrl: string,
-  params: { fingerprint: string; versaoApp: string; edicao: string; nomeInstalacao?: string; emailInstalacao?: string; produto?: "pinfy" }
+  params: {
+    fingerprint: string;
+    versaoApp: string;
+    edicao: string;
+    nomeInstalacao?: string;
+    emailInstalacao?: string;
+    produto?: "pinfy";
+    /** vendas S1: país da instalação (campo aditivo do pair/start). Só vai se for um código da lista do contrato. */
+    pais?: string;
+  }
 ): Promise<PairStartResult> {
   const body: Record<string, unknown> = {
     fingerprint: params.fingerprint,
@@ -156,6 +166,7 @@ export async function pairStart(
   if (params.emailInstalacao) body.email_instalacao = params.emailInstalacao;
   // Ciclo 119 F4.2: pareamento do Pinfy avulso. Ausente = o corpo de sempre, byte a byte.
   if (params.produto) body.produto = params.produto;
+  if (paisValido(params.pais)) body.pais = params.pais;
 
   const json = await postConsole(consoleBaseUrl, "/api/v1/licenses/pair/start", body);
   const sessionId = str(json, "session_id");

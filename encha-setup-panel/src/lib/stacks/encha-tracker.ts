@@ -3,6 +3,7 @@ import { type DockerSecretSpec, type StackDefinition, type SwarmContext, fqdn, s
 import { randomBytes } from "node:crypto";
 import { BASE_SEGREDO_SENHA_ADMIN } from "./encha-tracker-segredos";
 import { envsAppPinfy, envsUpdaterPinfy, segredosAppPinfy, segredosTopoPinfy, servicoPinfy } from "./encha-tracker-pinfy";
+import { campoPais, campoPaisI18n, zPais } from "./campo-pais";
 
 // Console EnchaT — o mesmo Console emite licenças de EnchaT e Encha
 // Tracker, discriminadas por `produto` (ver Ciclo 18b, repo EnchaT
@@ -89,6 +90,9 @@ const schema = z.object({
   // uma vez só: o cliente escolhe a dele, igual a qualquer outro produto
   // (ver strongPassword em directus.ts/pgadmin.ts/traefik-portainer.ts).
   senha_admin: senhaAdmin,
+  // vendas S1: país da instalação — vai ao Console no tracker/ativar
+  // (installer.ts). O Tracker não pergunta o país; não há env.
+  pais: zPais,
 });
 
 // Os segredos do Docker que o installer cria no Swarm: NENHUM (Ciclo 100, D1).
@@ -214,6 +218,7 @@ export const enchaTracker: StackDefinition = {
       helpText: "Mínimo 12 caracteres, com maiúscula, minúscula, número e símbolo.",
       regra: "senha_forte_yaml",
     },
+    campoPais("Acesso"),
   ],
   schema,
   generateSecrets: () => [
@@ -383,6 +388,7 @@ ${segredosTopoPinfy(ctx.pinfy)}`;
           helpText: "Minimum 12 characters, with uppercase, lowercase, number and symbol.",
           group: "Access",
         },
+        pais: campoPaisI18n({ en: "Access", es: "Acceso" }).en,
       },
       secretLabels: {
         tracker_master_key: "Master key",
@@ -407,6 +413,7 @@ ${segredosTopoPinfy(ctx.pinfy)}`;
           helpText: "Mínimo 12 caracteres, con mayúscula, minúscula, número y símbolo.",
           group: "Acceso",
         },
+        pais: campoPaisI18n({ en: "Access", es: "Acceso" }).es,
       },
       secretLabels: {
         tracker_master_key: "Clave maestra",

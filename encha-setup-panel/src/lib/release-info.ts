@@ -39,6 +39,13 @@ export function imageRepoPermitido(app: string, edicao: string, imageRepo: strin
   return (IMAGE_REPOS_PERMITIDOS[`${app}:${edicao}`] ?? []).includes(imageRepo);
 }
 
+// Nome do produto na mensagem de "nada publicado" (vendas S3: antes dizia
+// sempre "Encha Tracker", inclusive para o EnchaT e o Pinfy).
+const NOMES_PRODUTO: Record<string, string> = { tracker: "Encha Tracker", enchat: "EnchaT", pinfy: "Pinfy" };
+function nomeDoProduto(app: string): string {
+  return NOMES_PRODUTO[app] ?? app;
+}
+
 export type ReleaseInfo = {
   version: string;
   imageRepo: string;
@@ -138,7 +145,7 @@ export async function fetchLatestRelease(
       if (detail === "no_release_published") {
         throw new ReleaseInfoError(
           "nao_publicada",
-          `Nenhuma versão do Encha Tracker foi publicada ainda no canal "${canal}". Isso é configuração pendente do lado do EnchaT — não adianta tentar de novo até alguém publicar.`,
+          `Nenhuma versão do ${nomeDoProduto(app)} foi publicada ainda no canal "${canal}". Isso é configuração pendente do lado do EnchaT — não adianta tentar de novo até alguém publicar.`,
           status,
           detail
         );

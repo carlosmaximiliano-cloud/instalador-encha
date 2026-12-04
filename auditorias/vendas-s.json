@@ -1,0 +1,388 @@
+{
+  "auditoria": "vendas-s",
+  "data": "2026-12-03",
+  "repo": "Projeto Instalador-Encha (Encha Setup)",
+  "branch": "claude/vendas-setup-382e6d",
+  "base": "bb3eae2",
+  "commits_auditados": [
+    "bd9a690",
+    "7c72a5a",
+    "b295b99",
+    "ca74142",
+    "c4c3f22"
+  ],
+  "commits_da_auditoria": [
+    {
+      "sha": "f6916d8",
+      "resumo": "Pinfy avulso com update stop-first (uma instancia so); teste de PINFY_PAIS so com codigo valido"
+    },
+    {
+      "sha": "4c0bf80",
+      "resumo": "testes que matam mutacoes sobreviventes: chave Gratis no audit_log, rota /api/stacks/[id]/licenca sem sessao, pair/start sem repassar o pais"
+    },
+    {
+      "sha": "3c97ed1",
+      "resumo": "opcoes do seletor de pais em useMemo (nao a cada render)"
+    }
+  ],
+  "referencias": {
+    "contrato": "ENCHAT vendas/contrato:contrato/vendas-v1/{LEIAME.md,UX.md}",
+    "pinfy_fase5": "Pinfy API/docs/PLANO-LICENCIAMENTO-PINFY-CONSOLE.md (Fase 5)",
+    "pinfy_app": "Pinfy API worktree vendas-pinfy-31ffaf: backend/src/config/env.ts, config/segredo.ts, modules/licenca/fingerprint.ts, container.ts",
+    "enchat_app": "ENCHAT claude/vendas-enchat-8472b2: internal/config/config.go le ENCHAT_PAIS",
+    "claude_md": "CLAUDE.md do checkout principal (nao versionado no worktree): Superficies vizinhas"
+  },
+  "veredito": "aprovado_com_pendencias",
+  "veredito_resumo": "Pais validado contra a lista do contrato em todas as entradas (CLI, schema zod, regra do wizard, arquivo encha_pais, pairStart, vendas/gratis) e nunca chega invalido ao YAML ou ao Console. A decisao Gratis x pareamento fica no servidor (installer) com a release que ele mesmo resolve: abaixo da minima, sem chave nem pareamento, recusa 400 licenca_obrigatoria antes de pull/deploy; o modo do wizard e so UX. Chave Gratis nao vai ao stack_secrets nem ao audit_log. Fingerprint do Gratis = o do YAML (ENCHAT_MACHINE_ID+enchat-app / PINFY_MACHINE_ID+pinfy-app), batendo com a formula do app do Pinfy. Pinfy avulso sem docker.sock, sem porta publicada, segredos por *_FILE. Corrigido: update start-first do Pinfy (duas instancias nas mesmas sessoes do WhatsApp) e 5 lacunas de teste achadas por mutacao. Fica aberto: o pais mandado no pair/start e o valor do formulario quando o card de pareamento abre, nao a escolha final.",
+  "verificacoes": {
+    "pais_validado_ponta_a_ponta": {
+      "ok": true,
+      "detalhe": "paisValido (Set exato de 249, maiusculas) em zPais, regra 'pais' do wizard, readInstallPais, pairStart, pedirLicencaGratis, linhaPais (enchat) e linhaPais (pinfy). tracker/ativar recebe so paisDaInstalacao ja validado. bodySchema do pair/start limita a 8 chars e pairStart filtra. Mutacoes M01, M02, M11, M12, M24 mortas; M04 morta depois do teste novo."
+    },
+    "injecao_yaml_pelos_campos": {
+      "ok": true,
+      "detalhe": "pais so entra no YAML se for um dos 249 codigos (teste com 'BR\"\\n  x: \"y' sem a linha). Dominio passa por fqdn + sanitiza. Chave vinda do Console passa por sanitiza (ver VS-04)."
+    },
+    "chave_gratis_fora_do_banco_e_audit": {
+      "ok": true,
+      "detalhe": "chave_licenca (enchat) e chave_pinfy (pinfy) em transientFields; stack_secrets e audit_log conferidos por teste (M06, M07 mortas). meta de license.gratis: produto, nova, plano."
+    },
+    "decisao_gratis_x_pareamento": {
+      "ok": true,
+      "detalhe": "installer: ga && !pareamentoId && sem chave -> versaoOk(release.imageTag) senao LicencaObrigatoriaError, antes do Gratis/pull/deploy. Pareamento vazio numa versao abaixo da minima = 400 licenca_obrigatoria. pareamento_id forjado continua barrado por buscarPareamento/status confirmado. Mutacoes M03, M08, M09, M10, M17, M25 mortas. Minima provisoria 99.0.0 fechada (nao e achado)."
+    },
+    "fingerprint_install_id": {
+      "ok": true,
+      "detalhe": "getOrCreateMachineId(stackId, appHostname) e o mesmo par levado ao YAML (gratisMachineId/gratisFingerprint). Pinfy app: sha256(PINFY_MACHINE_ID|os.hostname())[:32], hostname fixo pinfy-app no YAML. install_id = sha256('encha-setup|install_id|stack|fingerprint')[:32], estavel em reinstalacao e separado por stack. M15, M18, M19 mortas. Divergencia com o install_id que o app geraria sozinho e pendencia conhecida."
+    },
+    "pinfy_yaml": {
+      "ok": true,
+      "detalhe": "Sem docker.sock, sem ports, Postgres so em pinfy_net, segredos versionados pinfy_* (sem colisao com enchat_pinfy_* nem encha_tracker_pinfy_*), env batendo com env.ts/segredo.ts do Pinfy (DATABASE_URL/MASTER_KEY/PANEL_PASSWORD/SESSION_KEY por _FILE, PINFY_PAIS validado no app). PINFY_CHAVE em texto e pendencia conhecida. Update agora stop-first (VS-01)."
+    },
+    "rotas_novas": {
+      "ok": true,
+      "detalhe": "GET /api/stacks/[id]/licenca: so leitura, exige sessao (teste novo, M14), devolve so {modo}, nao muta. Nenhuma rota de mutacao nova; pair/start mantem verifyOrigin+verifyCsrf+requireSessionToken+rate limit."
+    },
+    "cli_main_sh": {
+      "ok": true,
+      "detalhe": "Sem set -e: EOF na pergunta deixa ENCHA_PAIS vazio e segue (o wizard exige). salvar_pais_escolhido nunca grava invalido. Lista do main.sh = paises.ts = hash do contrato. M22, M23 mortas; M21 e mutante equivalente."
+    },
+    "superficies_vizinhas": {
+      "ok": true,
+      "detalhe": "Nenhum arquivo de trava (versao, nomes do Monitor) tocado. stack-enchat-espelhada (avisa): enchat.ts ganhou ENCHAT_PAIS; ver VS-06."
+    }
+  },
+  "achados": [
+    {
+      "id": "VS-01",
+      "vertente": "b",
+      "severidade": "media",
+      "status": "corrigido",
+      "commit": "f6916d8",
+      "titulo": "Pinfy avulso atualizava com start-first",
+      "detalhe": "Durante o update (botao do painel ou Re-pull), duas replicas do pinfy_app rodariam juntas sobre o mesmo Postgres e as mesmas sessoes do WhatsApp (Baileys): conflito de sessao e risco de corromper o estado salvo. O Pinfy embutido no Tracker e o da stack do EnchaT usam stop-first. Agora stop-first, com teste (M29 morta)."
+    },
+    {
+      "id": "VS-02",
+      "vertente": "a",
+      "severidade": "media",
+      "status": "corrigido",
+      "commit": "4c0bf80 + f6916d8",
+      "titulo": "Testes decorativos em quatro garantias",
+      "detalhe": "Sobreviviam: M07 (chave Gratis no meta do audit_log), M14 (rota /api/stacks/[id]/licenca sem checar sessao), M28 (rota pair/start sem repassar pais ao pairStart: o teste do wizard e o de license-pairing passavam e o pais nunca chegaria ao Console) e M04 (PINFY_PAIS emitido sem validar). Testes novos em vendas-s2-gratis.test.ts, src/app/api/license/pair/start/route.test.ts e pinfy.test.ts; as quatro morrem."
+    },
+    {
+      "id": "VS-03",
+      "vertente": "a",
+      "severidade": "media",
+      "status": "corrigido",
+      "titulo": "O pais mandado no pair/start e o do formulario quando o card abre, nao a escolha final",
+      "detalhe": "LicensePairing chama iniciar() no mount e le form.getValues('pais') nesse instante. O card fica no topo do grupo Licenca e o campo Pais embaixo. Em pt, sai a sugestao BR mesmo que o usuario troque depois para PT. Em en/es, sai sem pais. A retomada (sessao 'aberto') nao reenvia, e o installer nao manda o pais por outro caminho no fluxo de pareamento. Resultado: licenca com pais errado ou sem pais (ofertas de Outros), enquanto o ENCHAT_PAIS do YAML tem a escolha certa. Com a minima em 99.0.0, toda instalacao de EnchaT pelo painel usa pareamento. O teste 'pair/start manda o pais escolhido no formulario' so cobre o default. Correcao pede decisao de UX: pais antes do card, montar o pareamento so com pais valido e reiniciar a sessao (novo:true) quando o pais muda antes da confirmacao, lembrando o limite de 5 pair/start por fingerprint por hora. O Console (claude/vendas-console-537052) ainda nao le pais no pair/start.",
+      "correcao": "Decisao do Carlos: 'Pais antes do card'. Corrigido depois da auditoria, no commit 'vendas S/VS-03' (ver notas_pos_auditoria)."
+    },
+    {
+      "id": "VS-04",
+      "vertente": "a",
+      "severidade": "info",
+      "status": "aceito",
+      "titulo": "Chave do Console vai ao YAML so com sanitiza",
+      "detalhe": "sanitiza tira aspas, crase e quebra de linha, mas nao '\\\\' nem '$'. Uma chave terminando em '\\\\' quebraria o YAML, e '$' seria interpolado pelo deploy. As chaves do Console sao [A-Z0-9-] (generateLicenseKey) e o Console e confiavel por TLS. Mesmo padrao pre-existente da chave colada a mao."
+    },
+    {
+      "id": "VS-05",
+      "vertente": "a",
+      "severidade": "info",
+      "status": "aceito",
+      "titulo": "chave_pinfy e aceita no corpo do formulario",
+      "detalhe": "O schema diz que ela 'nunca vem do formulario', mas aceita string opcional. Um admin autenticado pode mandar a propria chave e pular o Gratis, igual ao chave_licenca do EnchaT. Nao da capacidade nova. O comentario e impreciso."
+    },
+    {
+      "id": "VS-06",
+      "vertente": "c",
+      "severidade": "baixa",
+      "status": "corrigido",
+      "commit": "3c97ed1",
+      "titulo": "Seletor de pais recalculado a cada render",
+      "detalhe": "opcoesDePais (249 Intl.DisplayNames + sort) rodava dentro do map de campos, a cada tecla (form.watch). Agora useMemo por idioma."
+    },
+    {
+      "id": "VS-07",
+      "vertente": "c",
+      "severidade": "baixa",
+      "status": "aberto",
+      "titulo": "Superficie vizinha stack-enchat-espelhada: ENCHAT_PAIS so no Setup",
+      "detalhe": "enchat.ts emite ENCHAT_PAIS, que o app le na branch claude/vendas-enchat-8472b2 do ENCHAT. ENCHAT GRATIS/swarm/docker-stack.yaml (origin/main) ainda nao tem a variavel. Fica para a trilha do ENCHAT, porque e outro repo."
+    }
+  ],
+  "mutacoes": [
+    {
+      "id": "M01",
+      "mutacao": "paisValido aceita qualquer string",
+      "resultado": "morta",
+      "morta_por": "paises.test, license-pairing.test e mais 13"
+    },
+    {
+      "id": "M02",
+      "mutacao": "zPais sem refine",
+      "resultado": "morta",
+      "morta_por": "vendas-s1-pais.test"
+    },
+    {
+      "id": "M03",
+      "mutacao": "versaoOk invertido",
+      "resultado": "morta",
+      "morta_por": "vendas-s2-gratis.test (7)"
+    },
+    {
+      "id": "M04",
+      "mutacao": "PINFY_PAIS emitido sempre",
+      "resultado": "sobreviveu -> morta apos f6916d8",
+      "morta_por": "pinfy.test (PINFY_PAIS so com codigo da lista)"
+    },
+    {
+      "id": "M05",
+      "mutacao": "Pinfy pede Gratis com produto enchat",
+      "resultado": "morta",
+      "morta_por": "pinfy.test"
+    },
+    {
+      "id": "M06",
+      "mutacao": "Pinfy sem transientFields",
+      "resultado": "morta",
+      "morta_por": "pinfy.test"
+    },
+    {
+      "id": "M07",
+      "mutacao": "chave Gratis no meta do audit",
+      "resultado": "sobreviveu -> morta apos 4c0bf80",
+      "morta_por": "vendas-s2-gratis.test (chave nunca e gravada)"
+    },
+    {
+      "id": "M08",
+      "mutacao": "sem trava da versao minima",
+      "resultado": "morta",
+      "morta_por": "vendas-s2-gratis.test"
+    },
+    {
+      "id": "M09",
+      "mutacao": "Gratis pedido mesmo com chave colada",
+      "resultado": "morta",
+      "morta_por": "vendas-s2-gratis.test"
+    },
+    {
+      "id": "M10",
+      "mutacao": "Gratis pedido mesmo com pareamento",
+      "resultado": "morta",
+      "morta_por": "vendas-s2-gratis.test (5)"
+    },
+    {
+      "id": "M11",
+      "mutacao": "pairStart manda pais sem validar",
+      "resultado": "morta",
+      "morta_por": "license-pairing.test"
+    },
+    {
+      "id": "M12",
+      "mutacao": "vendas/gratis manda pais sem validar",
+      "resultado": "morta",
+      "morta_por": "vendas-s2-gratis.test"
+    },
+    {
+      "id": "M13",
+      "mutacao": "installer nao repassa pais ao tracker/ativar",
+      "resultado": "morta",
+      "morta_por": "vendas-s1-pais.test"
+    },
+    {
+      "id": "M14",
+      "mutacao": "rota /licenca sem checar sessao",
+      "resultado": "sobreviveu -> morta apos 4c0bf80",
+      "morta_por": "vendas-s2-gratis.test (sem sessao -> 401)"
+    },
+    {
+      "id": "M15",
+      "mutacao": "fingerprint do Gratis com hostname enchat-app no Pinfy",
+      "resultado": "morta",
+      "morta_por": "pinfy.test"
+    },
+    {
+      "id": "M16",
+      "mutacao": "ENCHAT_PAIS fora do YAML",
+      "resultado": "morta",
+      "morta_por": "vendas-s1-pais.test, vendas-s2-gratis.test"
+    },
+    {
+      "id": "M17",
+      "mutacao": "Gratis do EnchaT com edicao full",
+      "resultado": "morta",
+      "morta_por": "vendas-s2-gratis.test"
+    },
+    {
+      "id": "M18",
+      "mutacao": "Pinfy sem hostname fixo",
+      "resultado": "morta",
+      "morta_por": "pinfy.test"
+    },
+    {
+      "id": "M19",
+      "mutacao": "install_id sem o stackId",
+      "resultado": "morta",
+      "morta_por": "vendas-s2-gratis.test"
+    },
+    {
+      "id": "M20",
+      "mutacao": "429 nao vira limite_excedido",
+      "resultado": "morta",
+      "morta_por": "vendas-s2-gratis.test"
+    },
+    {
+      "id": "M21",
+      "mutacao": "CLI pais_valido aceita minuscula no 1o case",
+      "resultado": "sobreviveu (equivalente)",
+      "morta_por": "a busca na lista em maiusculas ainda recusa 'br'; comportamento identico"
+    },
+    {
+      "id": "M22",
+      "mutacao": "CLI grava pais invalido",
+      "resultado": "morta",
+      "morta_por": "test-pais-instalacao.sh"
+    },
+    {
+      "id": "M23",
+      "mutacao": "CLI sem a pergunta do pais no fluxo",
+      "resultado": "morta",
+      "morta_por": "test-pais-instalacao.sh"
+    },
+    {
+      "id": "M24",
+      "mutacao": "readInstallPais sem validar o arquivo",
+      "resultado": "morta",
+      "morta_por": "vendas-s1-pais.test"
+    },
+    {
+      "id": "M25",
+      "mutacao": "wizard sempre em gratis_automatico",
+      "resultado": "morta",
+      "morta_por": "install-wizard-gratis.test"
+    },
+    {
+      "id": "M26",
+      "mutacao": "docker.sock no Pinfy",
+      "resultado": "morta",
+      "morta_por": "pinfy.test"
+    },
+    {
+      "id": "M27",
+      "mutacao": "porta publicada no Pinfy",
+      "resultado": "morta",
+      "morta_por": "pinfy.test"
+    },
+    {
+      "id": "M28",
+      "mutacao": "rota pair/start nao repassa pais",
+      "resultado": "sobreviveu -> morta apos 4c0bf80",
+      "morta_por": "pair/start/route.test.ts (novo)"
+    },
+    {
+      "id": "M29",
+      "mutacao": "Pinfy volta a start-first",
+      "resultado": "morta (era o estado antes da correcao)",
+      "morta_por": "pinfy.test (stop-first)"
+    }
+  ],
+  "mutacoes_resumo": {
+    "antes": "23/28 mortas, 1 equivalente (M21), sobreviveram M04, M07, M14, M28",
+    "depois": "28/28 nao equivalentes mortas, mais a M29 da correcao"
+  },
+  "pendencias": [
+    "VS-03 (lado do Console): o Console (claude/vendas-console-537052) ainda nao le pais no pair/start. O painel ja manda o pais escolhido.",
+    "VS-03 (residual): reabrir o modal com o pais diferente do da sessao 'aberto' retoma a sessao antiga (o 1o pair/start depois de montar nao manda novo:true). Trocar o pais com o modal aberto recomeca certo.",
+    "VS-07: ENCHAT_PAIS no ENCHAT GRATIS/swarm/docker-stack.yaml (repo ENCHAT).",
+    "Ja conhecidas: secondary.sh sem opcao 88 (Pinfy so pelo painel); PINFY_CHAVE em texto no env (o update rele a chave); install_id do painel derivado do fingerprint, podendo diferir do que o app geraria sozinho."
+  ],
+  "gates": {
+    "commitado_via_git_archive": "HEAD 3c97ed1 extraido em scratchpad/auditoria3, node_modules por symlink",
+    "tsc_noEmit": "exit 0 (no commitado). No worktree falha so pelo .next/types orfao, ver pendencias.",
+    "vitest": "90 arquivos, 1246 passaram, 6 pulados (antes: 89 arquivos, 1241 passaram, 6 pulados)",
+    "npm_run_build": "exit 0",
+    "tests_run_all": "19 passaram, 0 falharam, 0 puladas (inclui test-pais-instalacao.sh, 28 verificacoes)",
+    "bash_n": "main.sh e secondary.sh ok",
+    "i18n_check_parity": "Paridade de traducao OK",
+    "lint": "nao rodado: next lint pede configuracao interativa"
+  },
+  "nao_feito": [
+    "Sem push, PR, tag, bump, imagem ou deploy. Nenhum arquivo de versao tocado.",
+    "Nenhuma instalacao real (Swarm/Portainer/Console). A coerencia com o app foi conferida lendo o Pinfy (env.ts, segredo.ts, fingerprint.ts, container.ts) e o ENCHAT (config.go)."
+  ],
+  "notas_pos_auditoria": [
+    {
+      "data": "2026-12-03",
+      "commit": "8d4e89a",
+      "nota": "Versao minima do EnchaT Gratis sem pareamento = 0.6.0 (confirmada pela trilha E), no lugar do 99.0.0 provisorio. Teste fixa 0.5.x -> pareamento e 0.6.0+ -> Gratis automatica."
+    },
+    {
+      "data": "2026-12-03",
+      "commit": "vendas S/VS-03 (commit seguinte ao 8d4e89a)",
+      "nota": "VS-03 corrigido conforme decisao do Carlos ('Pais antes do card'). No grupo do pareamento o campo Pais vem antes do card. Sem pais valido, nenhum pair/start: o wizard mostra 'Escolha o pais acima para gerar o codigo de pareamento.' (pt/en/es) e o Instalar fica bloqueado. Com pais, o pair/start leva o pais escolhido. Trocar o pais recomeca com novo:true e o pais novo, e limpa a sessao confirmada. Voltar para 'Escolha o pais' para o poll e limpa a sessao. Resposta atrasada de um pair/start do pais antigo e descartada. Cada troca de pais gasta 1 das 5 tentativas por hora por fingerprint do Console.",
+      "testes": "encha-setup-panel/src/components/wizard/install-wizard-pais-pareamento.test.tsx (6 testes, falhavam antes da correcao)",
+      "mutacoes": [
+        {
+          "id": "M30",
+          "mutacao": "card de volta antes do campo Pais",
+          "resultado": "morta"
+        },
+        {
+          "id": "M31",
+          "mutacao": "troca de pais sem novo:true",
+          "resultado": "morta"
+        },
+        {
+          "id": "M32",
+          "mutacao": "sem pais valido o pareamento comeca mesmo assim",
+          "resultado": "morta"
+        },
+        {
+          "id": "M33",
+          "mutacao": "sem descarte da resposta atrasada do pais antigo",
+          "resultado": "morta (teste acrescentado depois de ela sobreviver)"
+        }
+      ],
+      "gates": {
+        "tsc_noEmit": "exit 0",
+        "vitest": "91 arquivos, 1253 passaram, 6 pulados",
+        "npm_run_build": "exit 0",
+        "tests_run_all": "19 passaram, 0 falharam",
+        "bash_n": "ok",
+        "i18n_check_parity": "ok",
+        "lint": "nao rodado (next lint nao configurado)"
+      },
+      "capturas": [
+        "auditorias/vendas-s-ux/vs03-1280-sem-pais.jpg",
+        "auditorias/vendas-s-ux/vs03-1280-pais-antes-do-card.jpg",
+        "auditorias/vendas-s-ux/vs03-1280-troca-de-pais.jpg",
+        "auditorias/vendas-s-ux/vs03-375-sem-pais.jpg",
+        "auditorias/vendas-s-ux/vs03-375-pais-antes-do-card.jpg"
+      ]
+    }
+  ]
+}

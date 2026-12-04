@@ -7,6 +7,7 @@ const valuesValidos = {
   dominio_tracker: "tracker.exemplo.com",
   email_ativacao: "cliente@exemplo.com",
   senha_admin: "SenhaForte#123",
+  pais: "BR", // vendas S1: obrigatório
 };
 
 const secrets = {

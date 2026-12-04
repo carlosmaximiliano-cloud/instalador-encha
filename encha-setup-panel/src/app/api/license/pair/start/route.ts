@@ -13,7 +13,9 @@ import { apiError, unauthenticatedResponse } from "@/lib/api-error";
 
 // novo=true: "Gerar outro código" — o usuário pediu explicitamente uma sessão
 // nova, então uma sessão 'aberto' existente é descartada em vez de retomada.
-const bodySchema = z.object({ stackId: z.string().min(1).max(60), novo: z.boolean().optional() });
+// pais (vendas S1): o que o wizard tem no campo País na hora de iniciar; é
+// repassado ao Console só se for um código da lista (pairStart confere).
+const bodySchema = z.object({ stackId: z.string().min(1).max(60), novo: z.boolean().optional(), pais: z.string().max(8).optional() });
 
 const ERROS = {
   origem_invalida: { pt: "Origem inválida", en: "Invalid origin", es: "Origen inválido" },
@@ -65,7 +67,7 @@ export async function POST(req: NextRequest) {
   }
   const parsed = bodySchema.safeParse(body);
   if (!parsed.success) return apiError(ERROS, "corpo_invalido", locale, 400);
-  const { stackId, novo } = parsed.data;
+  const { stackId, novo, pais } = parsed.data;
 
   const def = getStack(stackId);
   if (!def?.pairing) return apiError(ERROS, "stack_sem_pareamento", locale, 404);
@@ -139,6 +141,7 @@ export async function POST(req: NextRequest) {
       versaoApp: release?.version ?? "desconhecida",
       edicao: def.pairing.edicao,
       nomeInstalacao: session.user,
+      pais,
     });
 
     const row = criarPareamento({

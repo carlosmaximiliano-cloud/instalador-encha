@@ -42,7 +42,11 @@ export async function ativarTrackerPorEmail(
   consoleBaseUrl: string,
   email: string,
   fingerprint: string,
-  versaoApp: string
+  versaoApp: string,
+  // vendas S1: país da instalação (ISO-2 do contrato vendas-v1). Campo
+  // ADITIVO do tracker/ativar — o Console grava na licença com origem
+  // `instalador` se ela ainda não tiver país. Ausente = corpo de sempre.
+  pais?: string
 ): Promise<{ chave: string }> {
   const url = `${consoleBaseUrl.replace(/\/+$/, "")}/api/v1/tracker/ativar`;
   const ctrl = new AbortController();
@@ -52,7 +56,7 @@ export async function ativarTrackerPorEmail(
     res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email, fingerprint, versao_app: versaoApp }),
+      body: JSON.stringify({ email, fingerprint, versao_app: versaoApp, ...(pais ? { pais } : {}) }),
       signal: ctrl.signal,
       cache: "no-store",
     });
