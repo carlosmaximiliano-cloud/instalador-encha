@@ -30,10 +30,21 @@ falha() {
 git remote remove mirror 2>/dev/null || true
 git remote add mirror "$URL"
 
+# O actions/checkout (persist-credentials: true) grava no .git/config um
+# http.<host>/.extraheader com o GITHUB_TOKEN, e esse cabeçalho vence a
+# credencial da URL: o push ia como github-actions[bot] e levava 403 (release
+# 0.3.30). Valor vazio na linha de comando zera o cabeçalho só nas chamadas ao
+# espelho; o push da release no setupteste continua usando o do checkout.
+sem_header=()
+if [[ "$URL" =~ ^(https?://)([^/@]*@)?([^/]+) ]]; then
+    sem_header=(-c "http.${BASH_REMATCH[1]}${BASH_REMATCH[3]}/.extraheader=")
+fi
+git_espelho() { git ${sem_header[@]+"${sem_header[@]}"} "$@"; }
+
 # Sem este fetch não existe refs/remotes/mirror/main e um --force-with-lease
 # sem valor esperado é recusado como "stale info". Falhar aqui é o sinal de
 # credencial sem acesso (403) ou repositório errado.
-if ! git fetch --quiet mirror main; then
+if ! git_espelho fetch --quiet mirror main; then
     falha "não consegui ler o espelho (token sem acesso ou expirado? renove o secret MIRROR_PUSH_TOKEN)"
 fi
 esperado="$(git rev-parse mirror/main)"
@@ -41,8 +52,8 @@ esperado="$(git rev-parse mirror/main)"
 # Main e tag são tentadas de forma independente: a falha de uma não pode
 # impedir a outra (antes, o 'set -e' fazia o push da tag nem rodar).
 erros=""
-git push --quiet mirror "HEAD:refs/heads/main" --force-with-lease="main:${esperado}" || erros="$erros main"
-git push --quiet mirror "refs/tags/v${VERSION}:refs/tags/v${VERSION}" || erros="$erros tag"
+git_espelho push --quiet mirror "HEAD:refs/heads/main" --force-with-lease="main:${esperado}" || erros="$erros main"
+git_espelho push --quiet mirror "refs/tags/v${VERSION}:refs/tags/v${VERSION}" || erros="$erros tag"
 
 if [ -n "$erros" ]; then
     falha "push recusado para:${erros}"
