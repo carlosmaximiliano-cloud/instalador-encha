@@ -7,12 +7,11 @@ import { semverMaiorOuIgual } from "../semver";
 // Cakto": E2.1, licença Grátis pedida pelo Console). Até ela existir, o
 // pareamento atual (components/wizard/license-pairing.tsx) é o único caminho.
 //
-// Definida pela trilha E (2026-12-03): 0.6.0 é a 1ª release do EnchaT
-// Grátis com a licença Grátis automática e o país no setup (as tags free-v*
-// da última estável são 0.5.x, que seguem no pareamento). Esta é a ÚNICA
-// constante: o installer, a rota /api/stacks/[id]/licenca e o wizard leem
-// daqui.
-export const ENCHAT_VERSAO_MINIMA_GRATIS_LIVRE = "0.6.0";
+// 0.5.3 é a 1ª release estável do EnchaT Grátis com a licença Grátis
+// automática e o país no setup (até a 0.5.2, pareamento). O mesmo valor está no
+// instalar.sh do ENCHAT (VERSAO_MINIMA_GRATIS_LIVRE). Esta é a ÚNICA constante
+// do painel: o installer, a rota /api/stacks/[id]/licenca e o wizard leem daqui.
+export const ENCHAT_VERSAO_MINIMA_GRATIS_LIVRE = "0.5.3";
 
 /** true só se a tag da release (X.Y.Z estrito) é >= a mínima. Ilegível/ausente = false (pareamento). */
 export function enchatGratisLivre(imageTag: string | undefined, minima: string = ENCHAT_VERSAO_MINIMA_GRATIS_LIVRE): boolean {
